@@ -19,6 +19,9 @@ complexity:
     thresholdInInterfaces: 15
 
 style:
+  WildcardImport:
+    # The names of WebGPU's C functions and constants, of which there are hundreds.
+    excludeImports: ['com.isycat.ditto3d.renderer.wgpu.*']
   MaxLineLength:
     # ktlint checks it.
     active: false

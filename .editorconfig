@@ -14,6 +14,10 @@ ktlint_code_style = intellij_idea
 # Its fix moves a trailing comment onto the next branch, where it describes the wrong thing.
 ktlint_standard_blank-line-between-when-conditions = disabled
 
+[src/nativeMain/**.kt]
+# The names of WebGPU's C functions and constants, of which there are hundreds.
+ktlint_standard_no-wildcard-imports = disabled
+
 [*.bat]
 end_of_line = crlf
 

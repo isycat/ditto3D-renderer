@@ -9,7 +9,19 @@ the program, and through the browser's own WebGPU. Every platform runs the same 
 The library knows nothing about scenes, documents or user interfaces. An app hands it vertices, indices, textures and a
 camera.
 
-**State:** being moved out of ditto3D. The build and the shaders are here; the renderer itself follows.
+## Use
+
+```kotlin
+val renderer = Renderer.open { message -> log(message) } ?: error("No Vulkan or Metal")
+renderer.setMesh(1, MeshData(vertices, vertexCount, indices, indexCount))
+FrameReader(renderer).render(frame, listOf(MeshDraw(mesh = 1)), Overlays(), pixels)
+```
+
+In a browser, `Renderer.open()` suspends, and `CanvasRenderer` shows the frames in a canvas instead of handing over
+their pixels.
+
+Meshes and textures are read straight from the app's memory. After a change, an app names the vertices, indices or texels
+that changed, and only those are sent to the GPU.
 
 ## Build
 
