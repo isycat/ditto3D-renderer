@@ -1,0 +1,225 @@
+package com.isycat.ditto3d.renderer
+
+import kotlin.wasm.unsafe.Pointer
+import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
+import kotlin.wasm.unsafe.withScopedMemoryAllocator
+
+/** The browser's WebGPU, or null where there is none. Works in a page and in a worker. */
+internal suspend fun webGpu(): WebGpu? {
+    val adapter = requestAdapter()?.let { promised(it) } ?: return null
+    return WebGpu(
+        device = checkNotNull(promised(requestDevice(adapter))).unsafeCast<JsDevice>(),
+        name = "WebGPU (${adapterName(adapter)})",
+        samples = if (drawsOnProcessor(adapter)) 1 else 4,
+    )
+}
+
+internal class WebGpu(val device: JsDevice, override val name: String, override val samples: Int) : Gpu {
+    private val queue = device.queue
+
+    override fun buffer(label: String, bytes: Long, use: GpuBufferUse): GpuBuffer {
+        val usage = when (use) {
+            GpuBufferUse.VERTICES -> "VERTEX"
+            GpuBufferUse.INDICES -> "INDEX"
+            GpuBufferUse.UNIFORMS -> "UNIFORM"
+        }
+        return WebBuffer(createBuffer(device, label, bytes.toDouble(), usage), bytes)
+    }
+
+    override fun write(buffer: GpuBuffer, offset: Long, data: MemoryView, start: Long, bytes: Long) {
+        writeBuffer(queue, buffer.js, offset.toDouble(), data.array, start.toDouble(), bytes.toDouble())
+    }
+
+    override fun write(buffer: GpuBuffer, data: IntArray, count: Int): Unit = writeInts(buffer, count) { data[it] }
+
+    override fun write(buffer: GpuBuffer, data: FloatArray): Unit = writeInts(buffer, data.size) { data[it].toRawBits() }
+
+    /** Kotlin's arrays are out of the browser's reach, so they go through linear memory: one call instead of one per number. */
+    @OptIn(UnsafeWasmMemoryApi::class)
+    private inline fun writeInts(buffer: GpuBuffer, count: Int, value: (Int) -> Int) {
+        if (count == 0) return
+        withScopedMemoryAllocator { memory ->
+            val start = memory.allocate(count * Int.SIZE_BYTES)
+            for (i in 0 until count) Pointer(start.address + (i * Int.SIZE_BYTES).toUInt()).storeInt(value(i))
+            writeBufferFromHere(queue, buffer.js, start.address.toInt(), count * Int.SIZE_BYTES)
+        }
+    }
+
+    override fun texture(spec: GpuTextureSpec): GpuTexture = WebTexture(
+        createTexture(
+            device,
+            spec.label,
+            spec.width,
+            spec.height,
+            spec.format.js,
+            spec.levels,
+            spec.samples,
+            spec.target,
+            spec.sampled,
+        ),
+        spec,
+    )
+
+    override fun write(texture: GpuTexture, area: Area, image: MemoryView) {
+        val stride = texture.spec.width * 4
+        writeTexture(queue, (texture as WebTexture).js, image.array, stride, area.x, area.y, area.width, area.height)
+    }
+
+    override fun sampler(repeats: Boolean, anisotropy: Int): GpuSampler =
+        WebSampler(createSampler(device, if (repeats) "repeat" else "clamp-to-edge", anisotropy))
+
+    override fun layout(label: String, vararg slots: GpuSlot): GpuLayout {
+        val entries = jsList()
+        slots.forEachIndexed { binding, slot ->
+            val entry = when (slot) {
+                is GpuSlot.Uniforms -> uniformsEntry(binding, slot.bytes)
+                is GpuSlot.Sampler -> samplerEntry(binding, slot.inVertexStage)
+                is GpuSlot.Texture -> textureEntry(binding, slot.inVertexStage)
+            }
+            add(entries, entry)
+        }
+        val groups = createBindGroupLayout(device, label, entries)
+        return WebLayout(groups, createPipelineLayout(device, label, groups))
+    }
+
+    override fun bindings(layout: GpuLayout, vararg resources: GpuResource): GpuBindings {
+        val entries = jsList()
+        resources.forEachIndexed { binding, resource ->
+            val entry = when (resource) {
+                is GpuResource.Uniforms -> boundUniforms(binding, resource.buffer.js, resource.bytes)
+                is GpuSampler -> boundResource(binding, (resource as WebSampler).js)
+                is GpuView -> boundResource(binding, resource.js)
+            }
+            add(entries, entry)
+        }
+        return WebBindings(createBindGroup(device, (layout as WebLayout).js, entries))
+    }
+
+    override fun shader(label: String, code: String): GpuShader = WebShader(createShader(device, label, code))
+
+    override fun pipeline(spec: GpuPipelineSpec): GpuPipeline = WebPipeline(
+        createPipeline(
+            device = device,
+            label = spec.label,
+            layout = (spec.layout as WebLayout).pipeline,
+            module = (spec.shader as WebShader).js,
+            vertexEntry = spec.vertexEntry,
+            vertexBuffers = jsList().also { list -> spec.vertices?.let { add(list, it.toJs()) } },
+            fragmentEntry = spec.fragmentEntry,
+            target = when (spec.blend) {
+                GpuBlend.NONE -> colourTarget(spec.colour.js)
+                GpuBlend.ALPHA -> colourTarget(spec.colour.js, "src-alpha", "one-minus-src-alpha")
+                GpuBlend.ADD -> colourTarget(spec.colour.js, "one", "one")
+            },
+            topology = if (spec.lines) "line-list" else "triangle-list",
+            depthStencil = spec.depth?.let {
+                depthState(GpuFormat.DEPTH24.js, it.writes, if (it.tests) "less-equal" else "always", it.bias, it.slopeBias)
+            },
+            samples = spec.samples,
+        ),
+    )
+
+    override fun encoder(): GpuEncoder = WebEncoder(queue, device.createCommandEncoder())
+
+    override fun close(): Unit = device.destroy()
+}
+
+private fun VertexLayout.toJs(): JsAny {
+    val list = jsList()
+    for (attribute in attributes) {
+        val format = when (attribute.format) {
+            VertexFormat.FLOAT -> "float32"
+            VertexFormat.FLOAT2 -> "float32x2"
+            VertexFormat.FLOAT3 -> "float32x3"
+            VertexFormat.FLOAT4 -> "float32x4"
+            VertexFormat.SNORM16_2 -> "snorm16x2"
+            VertexFormat.UNORM8_4 -> "unorm8x4"
+        }
+        add(list, vertexAttribute(attribute.location, attribute.offset, format))
+    }
+    return vertexBuffer(stride, list)
+}
+
+internal val GpuFormat.js: String
+    get() = when (this) {
+        GpuFormat.BGRA8 -> "bgra8unorm"
+        GpuFormat.BGRA8_SRGB -> "bgra8unorm-srgb"
+        GpuFormat.R8 -> "r8unorm"
+        GpuFormat.RGBA16F -> "rgba16float"
+        GpuFormat.DEPTH24 -> "depth24plus"
+    }
+
+private val GpuBuffer.js: JsAny get() = (this as WebBuffer).js
+
+internal val GpuView.js: JsAny get() = (this as WebView).js
+
+private class WebBuffer(val js: JsMemory, override val bytes: Long) : GpuBuffer {
+    override fun close(): Unit = js.destroy()
+}
+
+internal class WebView(val js: JsAny) : GpuView
+
+private class WebTexture(val js: JsMemory, override val spec: GpuTextureSpec) : GpuTexture {
+    override val view: GpuView = WebView(createView(js, 0, spec.levels))
+    private val levels = arrayOfNulls<GpuView>(spec.levels)
+
+    override fun level(level: Int): GpuView = levels[level] ?: WebView(createView(js, level, 1)).also { levels[level] = it }
+
+    override fun close(): Unit = js.destroy()
+}
+
+private class WebSampler(val js: JsAny) : GpuSampler
+
+private class WebLayout(val js: JsAny, val pipeline: JsAny) : GpuLayout
+
+private class WebShader(val js: JsAny) : GpuShader
+
+private class WebPipeline(val js: JsAny) : GpuPipeline
+
+private class WebBindings(val js: JsAny) : GpuBindings {
+    /** The browser frees them with the last reference. */
+    override fun close(): Unit = Unit
+}
+
+private class WebEncoder(private val queue: JsAny, private val js: JsEncoder) : GpuEncoder {
+    override fun pass(spec: GpuPassSpec): GpuPass {
+        val clear = spec.clear
+        return WebPass(
+            beginPass(
+                encoder = js,
+                label = spec.label,
+                view = spec.colour.js,
+                resolve = spec.resolve?.js,
+                clears = clear != null,
+                r = clear?.get(0) ?: 0f,
+                g = clear?.get(1) ?: 0f,
+                b = clear?.get(2) ?: 0f,
+                a = clear?.get(3) ?: 0f,
+                depth = spec.depth?.js,
+            ),
+        )
+    }
+
+    override fun submit(): Unit = submit(queue, js.finish())
+}
+
+private class WebPass(private val js: JsPass) : GpuPass {
+    override fun pipeline(pipeline: GpuPipeline): Unit = js.setPipeline((pipeline as WebPipeline).js)
+
+    override fun bindings(bindings: GpuBindings, offset: Int) {
+        val group = (bindings as WebBindings).js
+        if (offset == GpuPass.NO_UNIFORMS) js.setBindGroup(0, group) else bindAt(js, group, offset)
+    }
+
+    override fun vertices(buffer: GpuBuffer): Unit = js.setVertexBuffer(0, buffer.js)
+
+    override fun indices(buffer: GpuBuffer): Unit = js.setIndexBuffer(buffer.js, "uint32")
+
+    override fun scissor(area: Area): Unit = js.setScissorRect(area.x, area.y, area.width, area.height)
+
+    override fun draw(vertexCount: Int): Unit = js.draw(vertexCount)
+
+    override fun drawIndexed(indexCount: Int, firstIndex: Int): Unit = js.drawIndexed(indexCount, 1, firstIndex)
+
+    override fun end(): Unit = js.end()
+}
