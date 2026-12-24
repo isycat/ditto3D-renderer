@@ -16,7 +16,7 @@ camera.
 You need git, a JDK and [Rust](https://rustup.rs) with the toolchain named in `gradle/libs.versions.toml`. The build
 fetches wgpu-native's source and compiles it once per target.
 
-    rustup toolchain install 1.99.1 --profile minimal
+    rustup toolchain install 1.99.1 --profile minimal --component llvm-tools
     rustup target add --toolchain 1.99.1 x86_64-unknown-linux-gnu x86_64-pc-windows-gnu aarch64-apple-darwin
     ./gradlew assemble
 

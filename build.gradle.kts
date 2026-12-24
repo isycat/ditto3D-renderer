@@ -7,6 +7,8 @@ import org.jetbrains.kotlin.gradle.targets.wasm.d8.D8EnvSpec
 import org.jetbrains.kotlin.gradle.targets.wasm.d8.D8Plugin
 import org.jetbrains.kotlin.konan.target.HostManager
 import org.jetbrains.kotlin.konan.target.KonanTarget
+import java.io.ByteArrayOutputStream
+import java.io.OutputStream
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -71,6 +73,76 @@ val shaderSources by tasks.registering {
     }
 }
 
+abstract class BuildWgpu : DefaultTask() {
+    @get:Input
+    abstract val release: Property<String>
+
+    @get:Input
+    abstract val toolchain: Property<String>
+
+    @get:Input
+    abstract val rustTarget: Property<String>
+
+    @get:Input
+    abstract val features: Property<String>
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val changes: ConfigurableFileCollection
+
+    @get:Internal
+    abstract val source: DirectoryProperty
+
+    @get:Internal
+    abstract val cargoTarget: DirectoryProperty
+
+    @get:OutputFile
+    abstract val library: RegularFileProperty
+
+    @get:javax.inject.Inject
+    abstract val exec: ExecOperations
+
+    @TaskAction
+    fun build() {
+        run(
+            "cargo", "build", "--release", "--quiet", "--lib", "--no-default-features",
+            "--features", features.get(), "--target", rustTarget.get(),
+        )
+        val built = cargoTarget.get().file("${rustTarget.get()}/release/libwgpu_native.a").asFile
+        built.copyTo(library.get().asFile, overwrite = true)
+        keepRustToItself()
+    }
+
+    /**
+     * A static Rust library brings Rust's standard library along, and a program that links two of them can fail on the
+     * symbols both define. So every symbol but WebGPU's own functions gets a name no other library has.
+     */
+    private fun keepRustToItself() {
+        val file = library.get().asFile
+        val rust = File(output("rustc", "--print", "sysroot").trim())
+        val tools = rust.resolve("lib/rustlib/${output("rustc", "--print", "host-tuple").trim()}/bin")
+        val names = temporaryDir.resolve("names")
+        val symbols = output(tools.resolve("llvm-nm").path, "--defined-only", "--extern-only", "--format=just-symbols", "--quiet", file.path)
+            .lineSequence()
+            .filterNot { it.isBlank() || it.endsWith(":") || it.removePrefix("_").startsWith("wgpu") }
+            .toSortedSet()
+        names.writeText(symbols.joinToString("\n", postfix = "\n") { "$it ditto3d_renderer_$it" })
+        run(tools.resolve("llvm-objcopy").path, "--redefine-syms=${names.path}", file.path)
+    }
+
+    private fun output(vararg command: String): String = ByteArrayOutputStream().also { run(*command, output = it) }.toString()
+
+    private fun run(vararg command: String, output: OutputStream = System.out) {
+        exec.exec {
+            workingDir(source)
+            environment("CARGO_TARGET_DIR", cargoTarget.get().asFile.path)
+            environment("RUSTUP_TOOLCHAIN", toolchain.get())
+            commandLine(*command)
+            standardOutput = output
+        }
+    }
+}
+
 /** What each native target draws with, and the Rust target its library is built for. */
 class NativeGpu(val rustTarget: String, val features: String)
 
@@ -93,25 +165,19 @@ kotlin {
     targets.withType<KotlinNativeTarget>().configureEach {
         val gpu = nativeGpu(konanTarget)
         val name = name.replaceFirstChar(Char::uppercase)
-        val library = wgpuDir.map { it.file("target/${gpu.rustTarget}/release/libwgpu_native.a") }
-        val build = tasks.register<Exec>("buildWgpu$name") {
+        val library = wgpuDir.map { it.file("lib/${gpu.rustTarget}/libwgpu_native.a") }
+        val build = tasks.register<BuildWgpu>("buildWgpu$name") {
             group = "build"
             description = "Builds wgpu-native as a static library for ${gpu.rustTarget} with cargo."
             dependsOn(wgpuSource)
-            val toolchain = libs.versions.rust.get()
-            workingDir(wgpuDir.map { it.dir("source") })
-            environment("CARGO_TARGET_DIR", wgpuDir.get().dir("target").asFile.path)
-            environment("RUSTUP_TOOLCHAIN", toolchain)
-            commandLine(
-                "cargo", "build", "--release", "--quiet", "--lib", "--no-default-features",
-                "--features", gpu.features, "--target", gpu.rustTarget,
-            )
-            inputs.property("toolchain", toolchain)
-            inputs.property("features", gpu.features)
-            inputs.file(wgpuTools.file("bindings-made-ahead.patch"))
-            inputs.file(wgpuTools.file("bindings.rs"))
-            inputs.property("release", libs.versions.wgpu.native.get())
-            outputs.file(library)
+            release = libs.versions.wgpu.native
+            toolchain = libs.versions.rust
+            rustTarget = gpu.rustTarget
+            features = gpu.features
+            changes.from(wgpuTools.file("bindings-made-ahead.patch"), wgpuTools.file("bindings.rs"))
+            source = wgpuDir.map { it.dir("source") }
+            cargoTarget = wgpuDir.map { it.dir("target") }
+            this.library = library
         }
         compilations.getByName("main").cinterops.create("wgpu") {
             definitionFile.set(layout.projectDirectory.file("src/nativeInterop/cinterop/wgpu.def"))
