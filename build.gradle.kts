@@ -122,7 +122,14 @@ abstract class BuildWgpu : DefaultTask() {
         val rust = File(output("rustc", "--print", "sysroot").trim())
         val tools = rust.resolve("lib/rustlib/${output("rustc", "--print", "host-tuple").trim()}/bin")
         val names = temporaryDir.resolve("names")
-        val symbols = output(tools.resolve("llvm-nm").path, "--defined-only", "--extern-only", "--format=just-symbols", "--quiet", file.path)
+        val symbols = output(
+            tools.resolve("llvm-nm").path,
+            "--defined-only",
+            "--extern-only",
+            "--format=just-symbols",
+            "--quiet",
+            file.path,
+        )
             .lineSequence()
             .filterNot { it.isBlank() || it.endsWith(":") || it.removePrefix("_").startsWith("wgpu") }
             .toSortedSet()
@@ -155,6 +162,7 @@ fun nativeGpu(target: KonanTarget): NativeGpu = when (target) {
 
 kotlin {
     explicitApi()
+    compilerOptions { freeCompilerArgs.add("-Xexpect-actual-classes") }
     jvmToolchain(libs.versions.jdk.get().toInt())
     linuxX64()
     mingwX64()
@@ -197,7 +205,8 @@ kotlin {
     sourceSets {
         commonMain { kotlin.srcDir(shaderSources) }
         commonTest.dependencies { implementation(kotlin("test")) }
-        all { languageSettings.optIn("kotlinx.cinterop.ExperimentalForeignApi") }
+        named { it.startsWith("native") }.configureEach { languageSettings.optIn("kotlinx.cinterop.ExperimentalForeignApi") }
+        named { it.startsWith("wasmJs") }.configureEach { languageSettings.optIn("kotlin.js.ExperimentalWasmJsInterop") }
     }
 }
 

@@ -1,0 +1,168 @@
+package com.isycat.ditto3d.renderer
+
+/** What the renderer needs from a platform's WebGPU. */
+internal interface Gpu : AutoCloseable {
+    /** The graphics API and the device, such as "Vulkan (GeForce RTX 4090)". */
+    val name: String
+
+    /** Samples per pixel of the main pass: 4, or 1 where the processor does the drawing. */
+    val samples: Int
+
+    fun buffer(label: String, bytes: Long, use: GpuBufferUse): GpuBuffer
+
+    /** Copies [bytes] bytes of [data] into [buffer]. Offsets and size are multiples of 4. */
+    fun write(buffer: GpuBuffer, offset: Long, data: MemoryView, start: Long, bytes: Long)
+
+    fun write(buffer: GpuBuffer, data: IntArray, count: Int)
+
+    fun write(buffer: GpuBuffer, data: FloatArray)
+
+    fun texture(spec: GpuTextureSpec): GpuTexture
+
+    /** Copies [area] of an image into the same place of [texture]'s largest level. [image] holds the whole image, 4 bytes a texel. */
+    fun write(texture: GpuTexture, area: Area, image: MemoryView)
+
+    fun sampler(repeats: Boolean, anisotropy: Int): GpuSampler
+
+    fun layout(label: String, vararg slots: GpuSlot): GpuLayout
+
+    /** One resource for each slot of [layout], in the same order. */
+    fun bindings(layout: GpuLayout, vararg resources: GpuResource): GpuBindings
+
+    fun shader(label: String, code: String): GpuShader
+
+    fun pipeline(spec: GpuPipelineSpec): GpuPipeline
+
+    fun encoder(): GpuEncoder
+}
+
+internal enum class GpuBufferUse { VERTICES, INDICES, UNIFORMS }
+
+internal enum class GpuFormat { BGRA8, BGRA8_SRGB, R8, RGBA16F, DEPTH24 }
+
+internal data class GpuTextureSpec(
+    val label: String,
+    val width: Int,
+    val height: Int,
+    val format: GpuFormat,
+    val levels: Int = 1,
+    val samples: Int = 1,
+    /** Whether passes draw into it. */
+    val target: Boolean = false,
+    /** Whether shaders read it. */
+    val sampled: Boolean = true,
+)
+
+internal interface GpuBuffer : AutoCloseable {
+    val bytes: Long
+}
+
+internal interface GpuTexture : AutoCloseable {
+    val spec: GpuTextureSpec
+
+    /** All levels. */
+    val view: GpuView
+
+    fun level(level: Int): GpuView
+}
+
+/** Something a shader reads. */
+internal sealed interface GpuResource {
+    /** The part of [buffer] that starts at the offset given when the bindings are used. */
+    class Uniforms(val buffer: GpuBuffer, val bytes: Int) : GpuResource
+}
+
+internal interface GpuView : GpuResource
+
+internal interface GpuSampler : GpuResource
+
+internal interface GpuLayout
+
+internal interface GpuBindings : AutoCloseable
+
+internal interface GpuShader
+
+internal interface GpuPipeline
+
+/** One binding of a [GpuLayout]. Its place in the layout is its binding number. */
+internal sealed interface GpuSlot {
+    /** Uniforms at an offset that is given with each use, for both stages. */
+    class Uniforms(val bytes: Int) : GpuSlot
+
+    class Sampler(val inVertexStage: Boolean = false) : GpuSlot
+
+    class Texture(val inVertexStage: Boolean = false) : GpuSlot
+}
+
+internal enum class GpuBlend { NONE, ALPHA, ADD }
+
+internal data class GpuDepth(
+    val writes: Boolean = false,
+    /** Whether only what is as near as what was drawn before is drawn. */
+    val tests: Boolean = true,
+    val bias: Int = 0,
+    val slopeBias: Float = 0f,
+)
+
+internal class GpuPipelineSpec(
+    val label: String,
+    val layout: GpuLayout,
+    val shader: GpuShader,
+    val vertexEntry: String,
+    val fragmentEntry: String,
+    val vertices: VertexLayout? = null,
+    val lines: Boolean = false,
+    val colour: GpuFormat = GpuFormat.BGRA8,
+    val blend: GpuBlend = GpuBlend.NONE,
+    val depth: GpuDepth? = null,
+    val samples: Int = 1,
+)
+
+internal class GpuPassSpec(
+    val label: String,
+    val colour: GpuView,
+    val resolve: GpuView? = null,
+    /** Red, green, blue and alpha to start from, or null to keep what is there. */
+    val clear: FloatArray? = null,
+    /** Starts at the far plane and is not kept. */
+    val depth: GpuView? = null,
+)
+
+/** Records a frame. */
+internal interface GpuEncoder {
+    /** Only one pass is open at a time. */
+    fun pass(spec: GpuPassSpec): GpuPass
+
+    /** Hands everything recorded to the GPU. The encoder is used up afterwards. */
+    fun submit()
+}
+
+internal interface GpuPass {
+    fun pipeline(pipeline: GpuPipeline)
+
+    /** [offset] is where the layout's uniforms start, for a layout that has any. */
+    fun bindings(bindings: GpuBindings, offset: Int = NO_UNIFORMS)
+
+    fun vertices(buffer: GpuBuffer)
+
+    /** 32 bit indices. */
+    fun indices(buffer: GpuBuffer)
+
+    fun scissor(area: Area)
+
+    fun draw(vertexCount: Int)
+
+    fun drawIndexed(indexCount: Int, firstIndex: Int)
+
+    fun end()
+
+    companion object {
+        const val NO_UNIFORMS = -1
+    }
+}
+
+internal inline fun GpuEncoder.pass(spec: GpuPassSpec, draw: GpuPass.() -> Unit) {
+    val pass = pass(spec)
+    pass.draw()
+    pass.end()
+}
