@@ -186,6 +186,9 @@ kotlin {
             source = wgpuDir.map { it.dir("source") }
             cargoTarget = wgpuDir.map { it.dir("target") }
             this.library = library
+            // CI puts libraries it has already built in place.
+            val prebuilt = providers.gradleProperty("wgpuPrebuilt").isPresent
+            onlyIf("wgpuPrebuilt is not set") { !prebuilt }
         }
         compilations.getByName("main").cinterops.create("wgpu") {
             definitionFile.set(layout.projectDirectory.file("src/nativeInterop/cinterop/wgpu.def"))
