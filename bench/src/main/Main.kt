@@ -153,11 +153,12 @@ fun compare() {
   val full=Material(1,2,3,4,5)
   data class Case(val n:String,val f:Frame,val m:Material,val o:Overlays5=none,val sel:Boolean=false,val op:Float=1f,val which:Int=0)
   val cases= Shading.entries.map{Case("$it",frame(W,H,0.4f,y=0.8f,shading=it),full)} + Channel.entries.map{Case("$it",frame(W,H,0.4f,channel=it),full)} + listOf(
-    Case("no material",frame(W,H,0.2f),Material()),Case("base only",frame(W,H,0.2f),Material(1)),Case("bloom",frame(W,H,0.4f,bloom=true),full),Case("selected",frame(W,H,0.4f),full,sel=true),Case("overlays",frame(W,H,0.4f,y=1f),full,ov),
+    Case("plain normal",frame(W,H,0.2f,channel=Channel.NORMAL),Material()),Case("plain cube normal",frame(W,H,0.5f,y=1.5f,channel=Channel.NORMAL),Material(),which=1),Case("mapped cube normal",frame(W,H,0.5f,y=1.5f,channel=Channel.NORMAL),full,which=1),Case("no material",frame(W,H,0.2f),Material()),Case("base only",frame(W,H,0.2f),Material(1)),Case("bloom",frame(W,H,0.4f,bloom=true),full),Case("selected",frame(W,H,0.4f),full,sel=true),Case("overlays",frame(W,H,0.4f,y=1f),full,ov),
     Case("half opaque",frame(W,H,0.4f),full,op=0.5f),Case("displaced",frame(W,H,0.4f,disp=0.08f),full,sel=true),Case("far",frame(W,H,0.4f,dist=20f),full),Case("cube",frame(W,H,0.5f,y=1.5f),full,which=1),Case("cube near",frame(W,H,0.5f,dist=1.3f),full,which=1),Case("udim",frame(W,H,0.4f),full.copy(columns=2,rows=2),which=1))
   for (c in cases) { val a=ByteArray(W*H*4); val b=ByteArray(W*H*4)
     o.render(c.f,listOf(MeshDraw(oi[c.which],listOf(c.m),c.sel,c.op)),c.o,a); nn.render(c.f,listOf(MeshDraw(ni[c.which],listOf(c.m),c.sel,c.op)),c.o,b)
     var mx=0; var sum=0L; var over=0; for(i in a.indices){ val d=abs((a[i].toInt() and 255)-(b[i].toInt() and 255)); mx=max(mx,d); sum+=d; if(d>2) over++ }
     println("${c.n.padEnd(14)} largest $mx  mean ${(sum*10000/a.size)/10000.0}  over 2: $over  lit ${a.count{it.toInt()!=0}}")
+    if ("normal" in c.n || c.n=="NORMAL") for ((nm,p) in listOf("old" to a,"new" to b)) println("  $nm " + (1..5).joinToString("  "){ r-> (2..6).joinToString(" "){ q-> val i=(H*r/6*W+W*q/8)*4; listOf(p[i+2],p[i+1],p[i]).joinToString(""){ v-> (v.toInt() and 255).toString(16).padStart(2,'0') } } })
     for ((nm,p) in listOf("old" to a,"new" to b)) { val f=fopen("out/${c.n.replace(' ','_')}_$nm.bgra","wb"); p.usePinned{ fwrite(it.addressOf(0),1u,p.size.toULong(),f) }; fclose(f) } }
 }

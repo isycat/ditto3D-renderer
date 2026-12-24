@@ -46,23 +46,6 @@ jobs:
         run: |
           cd bench; mkdir -p out; cp build/bin/macosArm64/releaseExecutable/kbench.kexe b
           sysctl -n machdep.cpu.brand_string hw.ncpu; perl -e 'alarm 180; exec @ARGV' ./b compare || echo "stopped: $?"
-      - name: Speed at 64 x 64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        timeout-minutes: 8
-        env: { SIZE: 7 64 64 20 }
-        run: |
-          cd bench
-          for i in 1 2 3; do for m in old new; do
-            perl -e 'alarm 75; exec @ARGV' ./b $m $SIZE > r_${m}_$i.txt 2>&1 || { echo "$m $i stopped: $?"; cat r_${m}_$i.txt; }
-          done; done
-          head -2 r_new_1.txt; python3 agg.py
-      - name: Speed at 1920 x 1080
-        if: always()
-        timeout-minutes: 8
-        env: { SIZE: 7 1920 1080 20 }
-        run: |
-          cd bench
-          for i in 1 2 3; do for m in old new; do
-            perl -e 'alarm 75; exec @ARGV' ./b $m $SIZE > r_${m}_$i.txt 2>&1 || { echo "$m $i stopped: $?"; cat r_${m}_$i.txt; }
-          done; done
-          head -2 r_new_1.txt; python3 agg.py
+        with: { name: pictures, path: bench/out, retention-days: 1 }
