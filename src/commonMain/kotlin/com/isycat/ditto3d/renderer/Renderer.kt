@@ -7,12 +7,18 @@ package com.isycat.ditto3d.renderer
  */
 public class Renderer internal constructor(internal val gpu: Gpu) : AutoCloseable {
     private val pipelines = Pipelines(gpu)
-    internal val meshes = Meshes(gpu)
+    private val meshes = Meshes(gpu)
     private val textures = Textures(gpu, pipelines)
     private val painter = FramePainter(gpu, pipelines, meshes, textures)
 
     /** The graphics API and the device, such as "Vulkan (GeForce RTX 4090)". */
     public val name: String get() = gpu.name
+
+    /** How much of meshes was sent to the GPU so far. */
+    public val sentMeshBytes: Long get() = meshes.sentBytes
+
+    /** How much of overlays was sent to the GPU so far. */
+    public val sentOverlayBytes: Long get() = painter.sentOverlayBytes
 
     /** How often the selection's outline was drawn anew, and not kept from the frame before. */
     internal val outlineMasksDrawn: Int get() = painter.outlineMasksDrawn

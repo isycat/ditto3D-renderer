@@ -72,9 +72,9 @@ class RendererTest {
         val mesh = disc(corners = 2000, radius = 0.6f)
         mesh.data { renderer.setMesh(1, it) }
         for (i in 101..200) mesh.set(i, 0f, 0.9f, 0f)
-        val before = renderer.meshes.sentBytes
+        val before = renderer.sentMeshBytes
         mesh.data { renderer.updateMesh(1, it, MeshChange(vertices = listOf(101..200))) }
-        assertEquals(100L * MeshData.VERTEX_BYTES, renderer.meshes.sentBytes - before)
+        assertEquals(100L * MeshData.VERTEX_BYTES, renderer.sentMeshBytes - before)
         mesh.data { renderer.setMesh(2, it) }
         FrameReader(renderer).use { reader ->
             val changed = reader.picture(flatFrame(), listOf(MeshDraw(1)))
