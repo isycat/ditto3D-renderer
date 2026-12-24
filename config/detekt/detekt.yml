@@ -2,17 +2,19 @@
 
 naming:
   MatchingDeclarationName:
-    multiplatformTargets: ['common', 'native', 'wasmJs']
+    multiplatformTargets: ['common', 'jvm', 'native', 'wasmJs']
 
 complexity:
   LongParameterList:
+    # wgpu's functions have as many parameters as they have.
+    excludes: ['**/Wgpu.kt']
     # Parameters with defaults are optional, not a burden on the caller.
     ignoreDefaultParameters: true
     # A camera or a grid has as many values as it has.
     constructorThreshold: 10
   TooManyFunctions:
-    # A binding to a browser call is one function each.
-    excludes: ['**/wasmJsMain/**']
+    # A binding to a browser call or to one of wgpu's functions is one function each.
+    excludes: ['**/wasmJsMain/**', '**/Wgpu.kt']
     ignorePrivate: true
     ignoreOverridden: true
     # WebGPU's own calls, which the platforms implement.

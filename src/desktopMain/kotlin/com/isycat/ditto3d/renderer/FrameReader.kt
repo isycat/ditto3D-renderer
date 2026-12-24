@@ -1,19 +1,5 @@
 package com.isycat.ditto3d.renderer
 
-import com.isycat.ditto3d.renderer.wgpu.*
-import kotlinx.cinterop.ByteVar
-import kotlinx.cinterop.COpaquePointer
-import kotlinx.cinterop.StableRef
-import kotlinx.cinterop.alloc
-import kotlinx.cinterop.asStableRef
-import kotlinx.cinterop.convert
-import kotlinx.cinterop.memScoped
-import kotlinx.cinterop.plus
-import kotlinx.cinterop.readValue
-import kotlinx.cinterop.reinterpret
-import kotlinx.cinterop.staticCFunction
-import platform.posix.memcpy
-
 /**
  * Draws pictures and copies them into the app's memory, as rows from the top of blue, green, red and alpha bytes
  * without gaps between them.
@@ -21,7 +7,7 @@ import platform.posix.memcpy
  * [close] it before the [renderer].
  */
 public class FrameReader(private val renderer: Renderer) : AutoCloseable {
-    private val gpu = renderer.gpu as NativeGpu
+    private val gpu = renderer.gpu as DesktopGpu
     private var picture: GpuTexture? = null
     private var copies: List<PictureCopy> = emptyList()
     private var frames = 0L
@@ -90,7 +76,7 @@ public class FrameReader(private val renderer: Renderer) : AutoCloseable {
 
     private fun submit(frame: Frame, draws: List<MeshDraw>, overlays: Overlays, copy: PictureCopy) {
         val picture = checkNotNull(picture)
-        renderer.draw(frame, draws, overlays, picture.view) { copy.record(it as NativeEncoder, picture) }
+        renderer.draw(frame, draws, overlays, picture.view) { copy.record(it, picture) }
         copy.start(++frames)
     }
 
@@ -116,16 +102,16 @@ public class FrameReader(private val renderer: Renderer) : AutoCloseable {
 }
 
 /** Where a picture is copied to, such as the pixels of a bitmap. */
-public class PixelTarget(internal val pointer: COpaquePointer, internal val bytes: Long)
+public expect class PixelTarget {
+    internal val bytes: Long
+}
 
 /** A picture on its way from the GPU. */
-private class PictureCopy(gpu: NativeGpu, private val width: Int, private val height: Int) {
+private class PictureCopy(gpu: DesktopGpu, private val width: Int, private val height: Int) {
     private enum class State { IDLE, PENDING, READY, FAILED }
 
     private val rowBytes = (width * 4 + ROW_ALIGNMENT - 1) / ROW_ALIGNMENT * ROW_ALIGNMENT
-    private val bytes = rowBytes.toLong() * height
-    private val buffer = gpu.buffer("picture copy", bytes, WGPUBufferUsage_CopyDst or WGPUBufferUsage_MapRead)
-    private val self = StableRef.create(this)
+    private val buffer = gpu.pictureBuffer(rowBytes.toLong() * height) { state = if (it) State.READY else State.FAILED }
     private var state = State.IDLE
 
     /** Which frame it holds. Later frames have higher numbers. */
@@ -135,22 +121,15 @@ private class PictureCopy(gpu: NativeGpu, private val width: Int, private val he
     val isIdle: Boolean get() = state == State.IDLE
     val isReady: Boolean get() = state == State.READY
 
-    fun record(encoder: NativeEncoder, picture: GpuTexture): Unit = encoder.copy(picture, buffer, rowBytes)
+    fun record(encoder: GpuEncoder, picture: GpuTexture): Unit = buffer.record(encoder, picture, rowBytes)
 
-    fun start(frame: Long): Unit = memScoped {
-        this@PictureCopy.frame = frame
+    fun start(frame: Long) {
+        this.frame = frame
         state = State.PENDING
-        val callback = alloc<WGPUBufferMapCallbackInfo>()
-        callback.mode = WGPUCallbackMode_AllowProcessEvents
-        callback.userdata1 = self.asCPointer()
-        callback.callback = staticCFunction { status, _, userData, _ ->
-            userData!!.asStableRef<PictureCopy>().get().state =
-                if (status == WGPUMapAsyncStatus_Success) State.READY else State.FAILED
-        }
-        wgpuBufferMapAsync(buffer.wgpu, WGPUMapMode_Read, 0u, bytes.convert(), callback.readValue())
+        buffer.map()
     }
 
-    fun await(gpu: NativeGpu) {
+    fun await(gpu: DesktopGpu) {
         if (state == State.PENDING) gpu.poll(wait = true)
         if (state == State.READY) return
         state = State.IDLE
@@ -158,32 +137,24 @@ private class PictureCopy(gpu: NativeGpu, private val width: Int, private val he
     }
 
     fun moveTo(target: PixelTarget) {
-        val from = checkNotNull(wgpuBufferGetConstMappedRange(buffer.wgpu, 0u, bytes.convert())).reinterpret<ByteVar>()
-        val row = width.toLong() * 4
-        if (row == rowBytes.toLong()) {
-            memcpy(target.pointer, from, bytes.convert())
-        } else {
-            val to = target.pointer.reinterpret<ByteVar>()
-            for (y in 0L until height) memcpy(to + y * row, from + y * rowBytes, row.convert())
-        }
+        buffer.copyTo(target, width * 4, rowBytes, height)
         release()
     }
 
-    fun discard(gpu: NativeGpu) {
+    fun discard(gpu: DesktopGpu) {
         if (state == State.PENDING) gpu.poll(wait = true)
         if (state == State.READY) release()
         state = State.IDLE
     }
 
     private fun release() {
-        wgpuBufferUnmap(buffer.wgpu)
+        buffer.unmap()
         state = State.IDLE
     }
 
-    fun close(gpu: NativeGpu) {
+    fun close(gpu: DesktopGpu) {
         discard(gpu)
         buffer.close()
-        self.dispose()
     }
 
     private companion object {

@@ -24,7 +24,7 @@ internal class NativeGpu(
     val device: WGPUDevice,
     override val name: String,
     override val samples: Int,
-) : Gpu {
+) : DesktopGpu {
     private val queue = checkNotNull(wgpuDeviceGetQueue(device))
 
     private val threads = RowThreads()
@@ -39,7 +39,7 @@ internal class NativeGpu(
         },
     )
 
-    fun buffer(label: String, bytes: Long, usage: WGPUBufferUsage): NativeBuffer = memScoped {
+    private fun buffer(label: String, bytes: Long, usage: WGPUBufferUsage): NativeBuffer = memScoped {
         val descriptor = alloc<WGPUBufferDescriptor>()
         text(descriptor.label, label)
         descriptor.usage = usage
@@ -278,8 +278,10 @@ internal class NativeGpu(
 
     override fun encoder(): NativeEncoder = NativeEncoder(checkNotNull(wgpuDeviceCreateCommandEncoder(device, null)), queue)
 
-    /** Runs the callbacks of finished work. With [wait] it first waits for all work handed to the GPU. */
-    fun poll(wait: Boolean) {
+    override fun pictureBuffer(bytes: Long, onMapped: (Boolean) -> Unit): PictureBuffer =
+        NativePictureBuffer(buffer("picture copy", bytes, WGPUBufferUsage_CopyDst or WGPUBufferUsage_MapRead), onMapped)
+
+    override fun poll(wait: Boolean) {
         wgpuDevicePoll(device, if (wait) 1u else 0u, null)
     }
 

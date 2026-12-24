@@ -1,6 +1,8 @@
 import io.gitlab.arturbosch.detekt.Detekt
 import io.gitlab.arturbosch.detekt.getSupportedKotlinVersion
+import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 import org.jetbrains.kotlin.gradle.plugin.mpp.TestExecutable
 import org.jetbrains.kotlin.gradle.targets.wasm.d8.D8EnvSpec
@@ -73,6 +75,32 @@ val shaderSources by tasks.registering {
     }
 }
 
+val wgpuConstants by tasks.registering {
+    description = "Turns the constants and struct layouts in tools/wgpu-native/bindings.rs into Kotlin constants for the JVM."
+    val bindings = wgpuTools.file("bindings.rs").asFile
+    val output = layout.buildDirectory.dir("generated/wgpu")
+    inputs.file(bindings)
+    outputs.dir(output)
+    doLast {
+        val code = bindings.readText()
+        val flags = Regex("""pub type (\w+) = WGPUFlags ;""").findAll(code).map { it.groupValues[1] }.toSet()
+        val numbers = Regex("""pub const (\w+) : (\w+) = (\d+) ;""").findAll(code).map { match ->
+            val (name, type, value) = match.destructured
+            if (type in flags) "$name: Long = $value" else "$name: Int = ${value.toLong().toInt()}"
+        }
+        val sizes = Regex("""size_of :: < (\w+) > \(\) - (\d+)usize""").findAll(code)
+            .map { "${it.groupValues[1]}_SIZE: Long = ${it.groupValues[2]}" }
+        val fields = Regex("""offset_of ! \((\w+) , (\w+)\) - (\d+)usize""").findAll(code)
+            .map { it.destructured.let { (struct, field, offset) -> "${struct}_${field.removeSuffix("_")}: Long = $offset" } }
+        val file = output.get().file("com/isycat/ditto3d/renderer/wgpu/Constants.kt").asFile
+        file.parentFile.mkdirs()
+        file.writeText(
+            (numbers + sizes + fields)
+                .joinToString("\n", "package com.isycat.ditto3d.renderer.wgpu\n\n", "\n") { "internal const val $it" },
+        )
+    }
+}
+
 abstract class BuildWgpu : DefaultTask() {
     @get:Input
     abstract val release: Property<String>
@@ -96,6 +124,10 @@ abstract class BuildWgpu : DefaultTask() {
     @get:Internal
     abstract val cargoTarget: DirectoryProperty
 
+    /** Whether it is a library a program loads as it runs, and not one linked into the program. */
+    @get:Input
+    abstract val shared: Property<Boolean>
+
     @get:OutputFile
     abstract val library: RegularFileProperty
 
@@ -104,13 +136,14 @@ abstract class BuildWgpu : DefaultTask() {
 
     @TaskAction
     fun build() {
+        val kind = if (shared.get()) arrayOf("cdylib", "--", "-C", "strip=symbols") else arrayOf("staticlib")
         run(
-            "cargo", "build", "--release", "--quiet", "--lib", "--no-default-features",
-            "--features", features.get(), "--target", rustTarget.get(),
+            "cargo", "rustc", "--release", "--quiet", "--lib", "--no-default-features",
+            "--features", features.get(), "--target", rustTarget.get(), "--crate-type", *kind,
         )
-        val built = cargoTarget.get().file("${rustTarget.get()}/release/libwgpu_native.a").asFile
-        built.copyTo(library.get().asFile, overwrite = true)
-        keepRustToItself()
+        val file = library.get().asFile
+        cargoTarget.get().file("${rustTarget.get()}/release/${file.name}").asFile.copyTo(file, overwrite = true)
+        if (!shared.get()) keepRustToItself()
     }
 
     /**
@@ -150,20 +183,59 @@ abstract class BuildWgpu : DefaultTask() {
     }
 }
 
-/** What each native target draws with, and the Rust target its library is built for. */
-class NativeGpu(val rustTarget: String, val features: String)
+/** What each native target draws with, the Rust target its library is built for, and where the JVM's jar holds its shared one. */
+class NativeGpu(val rustTarget: String, val features: String, val shared: String)
 
 fun nativeGpu(target: KonanTarget): NativeGpu = when (target) {
-    KonanTarget.MINGW_X64 -> NativeGpu("x86_64-pc-windows-gnu", "wgsl,vulkan")
-    KonanTarget.LINUX_X64 -> NativeGpu("x86_64-unknown-linux-gnu", "wgsl,vulkan")
-    KonanTarget.MACOS_ARM64 -> NativeGpu("aarch64-apple-darwin", "wgsl,metal")
+    KonanTarget.MINGW_X64 -> NativeGpu("x86_64-pc-windows-gnu", "wgsl,vulkan", "windows-x64/wgpu_native.dll")
+    KonanTarget.LINUX_X64 -> NativeGpu("x86_64-unknown-linux-gnu", "wgsl,vulkan", "linux-x64/libwgpu_native.so")
+    KonanTarget.MACOS_ARM64 -> NativeGpu("aarch64-apple-darwin", "wgsl,metal", "macos-arm64/libwgpu_native.dylib")
     else -> error("No WebGPU library for $target")
+}
+
+fun buildWgpu(name: String, gpu: NativeGpu, file: Provider<RegularFile>, isShared: Boolean) = tasks.register<BuildWgpu>(name) {
+    group = "build"
+    description = "Builds wgpu-native as a ${if (isShared) "shared" else "static"} library for ${gpu.rustTarget} with cargo."
+    dependsOn(wgpuSource)
+    release = libs.versions.wgpu.native
+    toolchain = libs.versions.rust
+    rustTarget = gpu.rustTarget
+    features = gpu.features
+    shared = isShared
+    changes.from(wgpuTools.file("bindings-made-ahead.patch"), wgpuTools.file("bindings.rs"))
+    source = wgpuDir.map { it.dir("source") }
+    cargoTarget = wgpuDir.map { it.dir("target") }
+    library = file
+    // CI puts libraries it has already built in place.
+    val prebuilt = providers.gradleProperty("wgpuPrebuilt").isPresent
+    onlyIf("wgpuPrebuilt is not set") { !prebuilt }
+}
+
+/** The shared libraries for the JVM, by their place in the jar. */
+val sharedWgpu = listOf(KonanTarget.MINGW_X64, KonanTarget.LINUX_X64, KonanTarget.MACOS_ARM64).map(::nativeGpu).associate { gpu ->
+    gpu.shared to wgpuDir.map { it.file("lib/${gpu.rustTarget}/${gpu.shared.substringAfter('/')}") }
+}
+
+val buildWgpuJvm = nativeGpu(HostManager.host).let { buildWgpu("buildWgpuJvm", it, sharedWgpu.getValue(it.shared), isShared = true) }
+
+val jvmLibraries by tasks.registering(Sync::class) {
+    description = "Gathers the shared libraries for the JVM: this computer's, and the others where CI has put them in place."
+    dependsOn(buildWgpuJvm)
+    into(layout.buildDirectory.dir("generated/jvmLibraries"))
+    sharedWgpu.forEach { (place, file) -> from(file) { into("com/isycat/ditto3d/renderer/wgpu/${place.substringBefore('/')}") } }
 }
 
 kotlin {
     explicitApi()
     compilerOptions { freeCompilerArgs.add("-Xexpect-actual-classes") }
     jvmToolchain(libs.versions.jdk.get().toInt())
+    jvm {
+        compilerOptions {
+            // The first with the foreign function API.
+            jvmTarget = JvmTarget.JVM_22
+            freeCompilerArgs.add("-Xjdk-release=22")
+        }
+    }
     linuxX64()
     mingwX64()
     macosArm64()
@@ -174,22 +246,7 @@ kotlin {
         val gpu = nativeGpu(konanTarget)
         val name = name.replaceFirstChar(Char::uppercase)
         val library = wgpuDir.map { it.file("lib/${gpu.rustTarget}/libwgpu_native.a") }
-        val build = tasks.register<BuildWgpu>("buildWgpu$name") {
-            group = "build"
-            description = "Builds wgpu-native as a static library for ${gpu.rustTarget} with cargo."
-            dependsOn(wgpuSource)
-            release = libs.versions.wgpu.native
-            toolchain = libs.versions.rust
-            rustTarget = gpu.rustTarget
-            features = gpu.features
-            changes.from(wgpuTools.file("bindings-made-ahead.patch"), wgpuTools.file("bindings.rs"))
-            source = wgpuDir.map { it.dir("source") }
-            cargoTarget = wgpuDir.map { it.dir("target") }
-            this.library = library
-            // CI puts libraries it has already built in place.
-            val prebuilt = providers.gradleProperty("wgpuPrebuilt").isPresent
-            onlyIf("wgpuPrebuilt is not set") { !prebuilt }
-        }
+        val build = buildWgpu("buildWgpu$name", gpu, library, isShared = false)
         compilations.getByName("main").cinterops.create("wgpu") {
             definitionFile.set(layout.projectDirectory.file("src/nativeInterop/cinterop/wgpu.def"))
             includeDirs(wgpuDir.map { it.dir("source/ffi") }, wgpuDir.map { it.dir("source/ffi/webgpu-headers") })
@@ -205,10 +262,24 @@ kotlin {
         }
     }
 
+    @OptIn(ExperimentalKotlinGradlePluginApi::class)
+    applyDefaultHierarchyTemplate {
+        common {
+            group("desktop") {
+                withJvm()
+                group("native")
+            }
+        }
+    }
+
     sourceSets {
+        jvmMain {
+            kotlin.srcDir(wgpuConstants)
+            resources.srcDir(jvmLibraries)
+        }
         commonMain { kotlin.srcDir(shaderSources) }
         commonTest.dependencies { implementation(kotlin("test")) }
-        named { !it.startsWith("common") && !it.startsWith("wasm") && !it.startsWith("web") }.configureEach {
+        named { name -> listOf("common", "desktop", "jvm", "wasm", "web").none(name::startsWith) }.configureEach {
             languageSettings.optIn("kotlinx.cinterop.ExperimentalForeignApi")
         }
         named { it.startsWith("wasmJs") }.configureEach { languageSettings.optIn("kotlin.js.ExperimentalWasmJsInterop") }
@@ -229,7 +300,8 @@ detekt {
     buildUponDefaultConfig = true
     parallel = true
     config.setFrom(file("config/detekt/detekt.yml"))
-    source.setFrom(listOf("commonMain", "commonTest", "nativeMain", "nativeTest", "wasmJsMain").map { "src/$it/kotlin" })
+    val desktop = listOf("desktopMain", "desktopTest", "jvmMain", "jvmTest", "nativeMain", "nativeTest")
+    source.setFrom((listOf("commonMain", "commonTest", "wasmJsMain") + desktop).map { "src/$it/kotlin" })
 }
 
 configurations.matching { it.name == "detekt" }.configureEach {
@@ -239,6 +311,18 @@ configurations.matching { it.name == "detekt" }.configureEach {
 }
 
 tasks.withType<Detekt>().configureEach { jvmTarget = "22" }
+
+tasks.named<Jar>("jvmJar") { into("META-INF") { from("LICENSE", "THIRD-PARTY.md") } }
+
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform()
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+}
+
+tasks.withType<PublishToMavenRepository>().configureEach {
+    val libraries = sharedWgpu.values.map { it.get().asFile }
+    doFirst { libraries.forEach { check(it.exists()) { "$it is missing: the JVM's jar must hold the library for every system" } } }
+}
 
 publishing {
     repositories {

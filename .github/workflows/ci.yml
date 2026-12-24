@@ -1,6 +1,6 @@
 name: CI
 
-# Every push and pull request: builds and tests on Windows, Linux, macOS and the web, side by side.
+# Every push and pull request: builds and tests on Windows, Linux and macOS, as native code and on the JVM, and on the web.
 # When all of them pass, com.isycat:ditto3d-renderer goes to https://repo.isycat.com:
 #   - push to dev or main  -> 0.1.0-SNAPSHOT
 #   - push tag release-<v> -> <v>
@@ -34,9 +34,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Windows, os: windows-latest, target: MingwX64, tests: mingwX64Test, rust: x86_64-pc-windows-gnu }
-          - { name: Linux, os: ubuntu-24.04, target: LinuxX64, tests: linuxX64Test, rust: x86_64-unknown-linux-gnu }
-          - { name: macOS, os: macos-15, target: MacosArm64, tests: macosArm64Test, rust: aarch64-apple-darwin }
+          - { name: Windows, os: windows-latest, target: MingwX64, tests: mingwX64Test, rust: x86_64-pc-windows-gnu, shared: wgpu_native.dll }
+          - { name: Linux, os: ubuntu-24.04, target: LinuxX64, tests: linuxX64Test, rust: x86_64-unknown-linux-gnu, shared: libwgpu_native.so }
+          - { name: macOS, os: macos-15, target: MacosArm64, tests: macosArm64Test, rust: aarch64-apple-darwin, shared: libwgpu_native.dylib }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -60,8 +60,10 @@ jobs:
         id: wgpu
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: build/wgpu-native/lib/${{ matrix.rust }}/libwgpu_native.a
-          key: wgpu-${{ matrix.rust }}-${{ hashFiles('gradle/libs.versions.toml', 'build.gradle.kts', 'tools/wgpu-native/**') }}
+          path: |
+            build/wgpu-native/lib/${{ matrix.rust }}/libwgpu_native.a
+            build/wgpu-native/lib/${{ matrix.rust }}/${{ matrix.shared }}
+          key: wgpu-shared-${{ matrix.rust }}-${{ hashFiles('gradle/libs.versions.toml', 'build.gradle.kts', 'tools/wgpu-native/**') }}
 
       - name: Install Rust
         if: steps.wgpu.outputs.cache-hit != 'true'
@@ -76,14 +78,16 @@ jobs:
       - name: Build and test
         env:
           PREBUILT: ${{ steps.wgpu.outputs.cache-hit == 'true' && '-PwgpuPrebuilt' || '' }}
-        run: ./gradlew compileKotlin${{ matrix.target }} ${{ matrix.tests }} $PREBUILT --stacktrace
+        run: ./gradlew compileKotlin${{ matrix.target }} ${{ matrix.tests }} jvmTest $PREBUILT --stacktrace
 
       - name: Keep wgpu-native for publishing
         if: github.event_name == 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wgpu-${{ matrix.rust }}
-          path: build/wgpu-native/lib/${{ matrix.rust }}/libwgpu_native.a
+          path: |
+            build/wgpu-native/lib/${{ matrix.rust }}/libwgpu_native.a
+            build/wgpu-native/lib/${{ matrix.rust }}/${{ matrix.shared }}
           if-no-files-found: error
           retention-days: 1
 
@@ -162,7 +166,7 @@ jobs:
           for library in prebuilt/wgpu-*; do
             target="build/wgpu-native/lib/${library#prebuilt/wgpu-}"
             mkdir -p "$target"
-            mv "$library/libwgpu_native.a" "$target/"
+            mv "$library"/* "$target/"
           done
 
       - name: Build every target

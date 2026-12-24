@@ -1,7 +1,5 @@
 package com.isycat.ditto3d.renderer
 
-import kotlinx.cinterop.addressOf
-import kotlinx.cinterop.usePinned
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -19,14 +17,14 @@ internal fun withRenderer(test: (Renderer) -> Unit) {
     check(rejected.isEmpty()) { rejected.joinToString("\n") }
 }
 
-internal fun <T> ByteArray.view(use: (MemoryView) -> T): T = usePinned { use(MemoryView(it.addressOf(0), size.toLong())) }
+internal expect fun <T> IntArray.view(use: (MemoryView) -> T): T
 
-internal fun <T> IntArray.view(use: (MemoryView) -> T): T = usePinned { use(MemoryView(it.addressOf(0), size * 4L)) }
+internal expect fun <T> ByteArray.target(use: (PixelTarget) -> T): T
 
 internal class Picture(val width: Int, val height: Int) {
     val bytes = ByteArray(width * height * 4)
 
-    fun <T> target(use: (PixelTarget) -> T): T = bytes.usePinned { use(PixelTarget(it.addressOf(0), bytes.size.toLong())) }
+    fun <T> target(use: (PixelTarget) -> T): T = bytes.target(use)
 
     /** Red, green and blue from 0 to 255. */
     fun pixel(x: Int, y: Int): List<Int> {
