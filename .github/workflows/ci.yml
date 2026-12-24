@@ -1,185 +1,50 @@
-name: CI
-
-# Every push and pull request: builds and tests on Windows, Linux, macOS and the web, side by side.
-# When all of them pass, com.isycat:ditto3d-renderer goes to https://repo.isycat.com:
-#   - push to dev or main  -> 0.1.0-SNAPSHOT
-#   - push tag release-<v> -> <v>
-# Pull requests never publish and never see the publishing token.
-
-on:
-  push:
-    branches: [ dev, main ]
-    tags: [ 'release-*' ]
-  pull_request:
-
-permissions:
-  contents: read
-
-concurrency:
-  # Pushes run side by side, so that a slow run never holds up the next one.
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-defaults:
-  run:
-    shell: bash
-
-env:
-  GRADLE_OPTS: -Dorg.gradle.daemon=false
-
+name: Benchmark
+# Compares the kernel's renderer with this one on a real GPU. Only on this branch.
+on: { push: { branches: [ benchmark-real-gpu ] } }
+permissions: { contents: read }
+defaults: { run: { shell: bash } }
+env: { GRADLE_OPTS: -Dorg.gradle.daemon=false }
 jobs:
-  native:
-    name: ${{ matrix.name }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: Windows, os: windows-latest, target: MingwX64, tests: mingwX64Test, rust: x86_64-pc-windows-gnu }
-          - { name: Linux, os: ubuntu-24.04, target: LinuxX64, tests: linuxX64Test, rust: x86_64-unknown-linux-gnu }
-          - { name: macOS, os: macos-15, target: MacosArm64, tests: macosArm64Test, rust: aarch64-apple-darwin }
-    runs-on: ${{ matrix.os }}
+  metal:
+    runs-on: macos-15
     timeout-minutes: 60
+    env: { KERNEL: "${{ github.workspace }}/kernel" }
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: 25
-          cache: gradle
-
-      - name: Cache Kotlin/Native
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { persist-credentials: false, repository: isycat/dittoMESH-kernel, ref: dev, path: kernel }
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with: { distribution: temurin, java-version: 25, cache: gradle }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
-
-      - name: Cache wgpu-native
-        id: wgpu
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: wgpu
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: build/wgpu-native/lib/${{ matrix.rust }}/libwgpu_native.a
-          key: wgpu-${{ matrix.rust }}-${{ hashFiles('gradle/libs.versions.toml', 'build.gradle.kts', 'tools/wgpu-native/**') }}
-
-      - name: Install Rust
-        if: steps.wgpu.outputs.cache-hit != 'true'
+          path: build/wgpu-native/lib/aarch64-apple-darwin/libwgpu_native.a
+          key: wgpu-aarch64-apple-darwin-${{ hashFiles('gradle/libs.versions.toml', 'build.gradle.kts', 'tools/wgpu-native/**') }}
+      - id: kernel
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: kernel/target/release/libdittomesh.a
+          key: kernel-${{ hashFiles('kernel/crates/**', 'kernel/Cargo.lock') }}
+      - if: steps.wgpu.outputs.cache-hit != 'true'
         run: |
           version=$(sed -n 's/^rust = "\(.*\)"/\1/p' gradle/libs.versions.toml)
-          rustup toolchain install "$version" --profile minimal --component llvm-tools --target "${{ matrix.rust }}"
-
-      - name: Install a software Vulkan driver
-        if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends mesa-vulkan-drivers libvulkan1
-
-      - name: Build and test
-        env:
-          PREBUILT: ${{ steps.wgpu.outputs.cache-hit == 'true' && '-PwgpuPrebuilt' || '' }}
-        run: ./gradlew compileKotlin${{ matrix.target }} ${{ matrix.tests }} $PREBUILT --stacktrace
-
-      - name: Keep wgpu-native for publishing
-        if: github.event_name == 'push'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: wgpu-${{ matrix.rust }}
-          path: build/wgpu-native/lib/${{ matrix.rust }}/libwgpu_native.a
-          if-no-files-found: error
-          retention-days: 1
-
-  web:
-    name: Web
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: 25
-          cache: gradle
-
-      - name: Build and test
-        run: ./gradlew compileKotlinWasmJs wasmJsTest --stacktrace
-
-  style:
-    name: Code style
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: 21 # detekt cannot run on 25
-          cache: gradle
-
-      - name: ktlint and detekt
-        run: ./gradlew ktlintCheck detekt --continue --stacktrace
-
-  publish:
-    name: Publish
-    needs: [ native, web, style ]
-    if: github.event_name == 'push' && github.repository == 'isycat/ditto3D-renderer'
-    # Only a Mac can build every target, and all targets have to be published from one run.
-    runs-on: macos-15
-    timeout-minutes: 45
-    concurrency:
-      group: publish-${{ github.ref }}
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: 25
-          cache: gradle
-
-      - name: Cache Kotlin/Native
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.konan
-          key: konan-publish-${{ hashFiles('gradle/libs.versions.toml') }}
-          restore-keys: konan-macOS-${{ hashFiles('gradle/libs.versions.toml') }}
-
-      - name: Fetch the wgpu-native built for each platform
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: wgpu-*
-          path: prebuilt
-
-      - name: Put wgpu-native in place
+          rustup toolchain install "$version" --profile minimal --component llvm-tools --target aarch64-apple-darwin
+      - if: steps.kernel.outputs.cache-hit != 'true'
         run: |
-          for library in prebuilt/wgpu-*; do
-            target="build/wgpu-native/lib/${library#prebuilt/wgpu-}"
-            mkdir -p "$target"
-            mv "$library/libwgpu_native.a" "$target/"
-          done
-
-      - name: Build every target
-        run: ./gradlew assemble -PwgpuPrebuilt --stacktrace
-
-      - name: Publish to repo.isycat.com
-        env:
-          ISYCAT_REPO_MASTER_TOKEN: ${{ secrets.ISYCAT_REPO_MASTER_TOKEN }}
+          python3 -m venv /tmp/zv && /tmp/zv/bin/pip install -q ziglang==0.16.0
+          export ZIG=$(ls /tmp/zv/lib/python3.*/site-packages/ziglang/zig)
+          cd kernel && cargo build --release -p dittomesh-ffi
+      - name: Build
+        run: cd bench && sh gradlew linkReleaseExecutableMacosArm64 ${{ steps.wgpu.outputs.cache-hit == 'true' && '-PwgpuPrebuilt' || '' }}
+      - name: Compare
         run: |
-          if [ -z "$ISYCAT_REPO_MASTER_TOKEN" ]; then
-            echo "::error::The ISYCAT_REPO_MASTER_TOKEN secret is not set"
-            exit 1
-          fi
-          if [ "$GITHUB_REF_TYPE" = branch ] && [ "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" != "$GITHUB_SHA" ]; then
-            echo "::notice::Not published: a newer push will be."
-            exit 0
-          fi
-          version=()
-          if [ "$GITHUB_REF_TYPE" = tag ]; then version=("-PpublishVersion=${GITHUB_REF_NAME#release-}"); fi
-          ./gradlew publishAllPublicationsToIsycatRepository -PwgpuPrebuilt ${version[@]+"${version[@]}"}
+          cd bench; mkdir -p out; cp build/bin/macosArm64/releaseExecutable/kbench.kexe b
+          sysctl -n machdep.cpu.brand_string hw.ncpu; ./b compare || true
+          one() { for i in 1 2 3; do for m in old new; do ./b $m $* > r_${m}_$i.txt 2>&1 || cat r_${m}_$i.txt; done; done; head -2 r_new_1.txt; python3 agg.py; }
+          echo "== 64 x 64"; one 7 64 64 60
+          echo "== 1920 x 1080"; one 7 1920 1080 60

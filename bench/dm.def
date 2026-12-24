@@ -1,0 +1,8 @@
+package = dm
+headers = dittomesh.h
+headerFilter = dittomesh.h
+linkerOpts.linux = -lpthread -ldl -lm
+linkerOpts.osx = -framework Metal -framework QuartzCore -framework Foundation -framework CoreGraphics -framework IOKit
+---
+#include <sys/resource.h>
+static long peak_raw() { struct rusage u; getrusage(RUSAGE_SELF, &u); return u.ru_maxrss; }

@@ -1,0 +1,5 @@
+rootProject.name="kbench"
+pluginManagement { repositories { gradlePluginPortal(); mavenCentral() } }
+plugins { id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0" }
+dependencyResolutionManagement { repositories { mavenCentral() } }
+includeBuild("..") { dependencySubstitution { substitute(module("com.isycat:ditto3d-renderer")).using(project(":")) } }
