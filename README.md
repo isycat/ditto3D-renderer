@@ -30,6 +30,15 @@ renderer.setTexture(1, width, height, MemoryView(texels), colour = true)
 reader.render(frame, draws, Overlays(), PixelTarget(MemorySegment.ofArray(pixels)))
 ```
 
+The WebGPU library is unpacked from the jar when the first renderer opens. Linux and macOS delete the file right after
+loading it. Windows cannot, so there one file of 7 MB stays in `.ditto3d-renderer` in the user's home directory. Later
+starts use it again, and a new version replaces it. An app can choose otherwise with a system property:
+
+- `ditto3d.renderer.directory`: the directory to unpack the library into.
+- `ditto3d.renderer.library`: the path of a library that the app ships, so that nothing is unpacked. The jar holds it in
+  `com/isycat/ditto3d/renderer/wgpu`, as `windows-x64/wgpu_native.dll`, `linux-x64/libwgpu_native.so` and
+  `macos-arm64/libwgpu_native.dylib`.
+
 Meshes and textures are read straight from the app's memory. After a change, an app names the vertices, indices or texels
 that changed, and only those are sent to the GPU.
 

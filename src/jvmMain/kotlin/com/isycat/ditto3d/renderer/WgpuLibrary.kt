@@ -1,14 +1,18 @@
 package com.isycat.ditto3d.renderer
 
+import java.io.IOException
 import java.lang.foreign.Arena
 import java.lang.foreign.SymbolLookup
-import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.util.zip.CRC32
+import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempFile
 import kotlin.io.path.deleteIfExists
+import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.moveTo
+import kotlin.io.path.name
+import kotlin.io.path.readBytes
 import kotlin.io.path.writeBytes
 
 /** The wgpu-native inside this jar. A library can only be loaded from a file of its own, so it is unpacked first. */
@@ -29,18 +33,31 @@ internal object WgpuLibrary {
         else -> null
     }
 
-    val isAvailable: Boolean get() = name != null
+    /** The library an app ships itself, which is loaded from where it is. */
+    private val shipped: String? = System.getProperty("ditto3d.renderer.library")
+
+    /** Where an app wants the library unpacked. */
+    private val chosen: Path? = System.getProperty("ditto3d.renderer.directory")?.let(Path::of)
+
+    val isAvailable: Boolean get() = shipped != null || name != null
 
     val symbols: SymbolLookup by lazy {
+        when {
+            shipped != null -> load(Path.of(shipped).toAbsolutePath())
+            isWindows -> load(keep(unpack(), chosen ?: Path.of(System.getProperty("user.home"), ".ditto3d-renderer")))
+            else -> loadUnlinked(unpack())
+        }
+    }
+
+    private fun unpack(): ByteArray {
         val name = checkNotNull(name) { "There is no WebGPU library for this computer" }
         val resource = checkNotNull(javaClass.getResourceAsStream("wgpu/$name")) { "$name is missing from the ditto3d-renderer jar" }
-        val library = resource.use { it.readBytes() }
-        if (isWindows) loadKept(library) else loadUnlinked(library)
+        return resource.use { it.readBytes() }
     }
 
     /** Linux and macOS keep a loaded library without its file, so nothing stays behind. */
     private fun loadUnlinked(library: ByteArray): SymbolLookup {
-        val file = createTempFile("ditto3d-renderer")
+        val file = createTempFile(chosen?.createDirectories(), "ditto3d-renderer")
         try {
             file.writeBytes(library)
             return load(file)
@@ -49,19 +66,32 @@ internal object WgpuLibrary {
         }
     }
 
-    /** Windows cannot delete a loaded library, so one file stays for every later start, and those of other versions go. */
-    private fun loadKept(library: ByteArray): SymbolLookup {
-        val file = Path.of(System.getProperty("java.io.tmpdir"), "$KEPT${CRC32().apply { update(library) }.value.toString(16)}.dll")
-        if (!Files.exists(file) || !Files.readAllBytes(file).contentEquals(library)) {
-            val unpacked = createTempFile(file.parent, "ditto3d-renderer")
-            unpacked.writeBytes(library)
-            Files.move(unpacked, file, StandardCopyOption.REPLACE_EXISTING)
+    /**
+     * Windows cannot delete a loaded library. So [directory] keeps one file, which every later start uses again, and those
+     * of other versions go.
+     */
+    internal fun keep(library: ByteArray, directory: Path): Path {
+        directory.createDirectories()
+        val file = directory.resolve("$KEPT${CRC32().apply { update(library) }.value.toString(16)}.dll").toAbsolutePath()
+        if (!file.holds(library)) {
+            val unpacked = createTempFile(directory, "unpacking")
+            try {
+                unpacked.writeBytes(library)
+                unpacked.moveTo(file, overwrite = true)
+            } catch (e: IOException) {
+                // Another program that started at the same time may have been first, and its file cannot be replaced.
+                if (!file.holds(library)) throw e
+            } finally {
+                unpacked.deleteIfExists()
+            }
         }
-        for (other in file.parent.listDirectoryEntries("$KEPT*.dll")) {
-            if (other != file) runCatching { other.deleteIfExists() } // Another program may be using it.
+        for (other in directory.listDirectoryEntries("$KEPT*.dll")) {
+            if (other.name != file.name) runCatching { other.deleteIfExists() } // Another program may be using it.
         }
-        return load(file)
+        return file
     }
+
+    private fun Path.holds(library: ByteArray) = exists() && readBytes().contentEquals(library)
 
     private fun load(file: Path): SymbolLookup = SymbolLookup.libraryLookup(file, Arena.global())
 
