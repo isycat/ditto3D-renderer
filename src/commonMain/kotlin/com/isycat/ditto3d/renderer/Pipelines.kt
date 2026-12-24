@@ -24,7 +24,6 @@ internal class Pipelines(private val gpu: Gpu) {
         GpuSlot.Texture(),
         GpuSlot.Texture(),
     )
-    val emissionLayout = gpu.layout("emission", GpuSlot.Uniforms(EMISSION_BYTES), GpuSlot.Sampler(), GpuSlot.Texture())
     val outlineLayout = gpu.layout("outline", GpuSlot.Uniforms(OUTLINE_BYTES), GpuSlot.Sampler(), GpuSlot.Texture())
     val blurLayout = gpu.layout("blur", GpuSlot.Uniforms(BLUR_BYTES), GpuSlot.Sampler(), GpuSlot.Texture())
     val bloomLayout = gpu.layout("bloom", GpuSlot.Uniforms(BLUR_BYTES), GpuSlot.Sampler(), GpuSlot.Texture(), GpuSlot.Texture())
@@ -81,11 +80,11 @@ internal class Pipelines(private val gpu: Gpu) {
     val emission = gpu.pipeline(
         GpuPipelineSpec(
             "emission",
-            emissionLayout,
-            bloomShader,
-            "vs_emissive",
-            "fs_emissive",
-            VertexLayout.MESH_POSITION_UV,
+            meshLayout,
+            meshShader,
+            "vs_emission",
+            "fs_emission",
+            VertexLayout.MESH,
             colour = GpuFormat.RGBA16F,
             depth = GpuDepth(writes = true),
         ),
@@ -154,7 +153,6 @@ internal class Pipelines(private val gpu: Gpu) {
         const val GRID_BYTES = 192
         const val OVERLAY_BYTES = 96
         const val MESH_BYTES = 160
-        const val EMISSION_BYTES = 80
         const val OUTLINE_BYTES = 32
         const val BLUR_BYTES = 16
         private val UNTESTED = GpuDepth(tests = false)

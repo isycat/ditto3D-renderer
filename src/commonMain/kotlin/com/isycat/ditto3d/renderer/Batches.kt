@@ -10,7 +10,6 @@ internal class Batch {
 
     /** Where its uniforms start for the main pass, and for the pass that draws what glows. */
     var uniforms = 0
-    var emissionUniforms = 0
     var selected = false
 }
 

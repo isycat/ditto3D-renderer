@@ -21,10 +21,7 @@ internal class MaterialBindings(
     }
 
     fun clear() {
-        bound.values.forEach {
-            it.surface.close()
-            it.emission.close()
-        }
+        bound.values.forEach { it.bindings.close() }
         bound.clear()
     }
 
@@ -37,23 +34,16 @@ internal class MaterialBindings(
         val lobes = textures[material.lobes]
         // One tile repeats beyond the unit square, as it does while painting and baking. UDIM tiles do not.
         val sampler = if (material.columns <= 1 && material.rows <= 1) tiled else clamped
-        val emissionView = emission.orElse(textures.black)
         return BoundMaterial(
-            surface = gpu.bindings(
+            bindings = gpu.bindings(
                 pipelines.meshLayout,
                 GpuResource.Uniforms(buffer, Pipelines.MESH_BYTES),
                 sampler,
                 baseColour.orElse(textures.white),
                 surface.orElse(textures.surface),
-                emissionView,
+                emission.orElse(textures.black),
                 normal.orElse(textures.flatNormal),
                 lobes.orElse(textures.black),
-            ),
-            emission = gpu.bindings(
-                pipelines.emissionLayout,
-                GpuResource.Uniforms(buffer, Pipelines.EMISSION_BYTES),
-                sampler,
-                emissionView,
             ),
             baseColour = baseColour.colourFlag(),
             surfaceFlag = if (surface != null) 1 else 0,
@@ -81,8 +71,7 @@ internal class MaterialBindings(
 
 /** A material's bindings, and what its uniforms tell the shaders about its textures. */
 internal class BoundMaterial(
-    val surface: GpuBindings,
-    val emission: GpuBindings,
+    val bindings: GpuBindings,
     val baseColour: Int,
     val surfaceFlag: Int,
     val emissionFlag: Int,

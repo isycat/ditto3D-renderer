@@ -25,7 +25,7 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
     fun paint(encoder: GpuEncoder, frame: Frame, draws: List<MeshDraw>, overlays: Overlays, picture: GpuView) {
         val wantsBloom = frame.bloom && frame.channel == null && frame.shading in GLOWING
         val targets = targets(frame)
-        startUniforms(draws, wantsBloom)
+        startUniforms(draws)
         val setup = Setup(
             targets,
             fixed ?: FixedBindings().also { fixed = it },
@@ -33,7 +33,7 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
             FrameBlocks(frame, targets),
         )
         batches.clear()
-        for (draw in draws) gather(frame, draw, wantsBloom)
+        for (draw in draws) gather(frame, draw)
         uniforms.send()
         overlayLayers.update(overlays)
 
@@ -83,10 +83,10 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
         return Targets(gpu, width, height).also { targets = it }
     }
 
-    private fun startUniforms(draws: List<MeshDraw>, wantsBloom: Boolean) {
+    private fun startUniforms(draws: List<MeshDraw>) {
         var runs = 0
         for (draw in draws) runs += meshes[draw.mesh]?.runs?.size ?: 0
-        if (!uniforms.start(FIXED_BLOCKS + runs * if (wantsBloom) 2 else 1)) return
+        if (!uniforms.start(FIXED_BLOCKS + runs)) return
         fixed?.close()
         fixed = null
         sized?.close()
@@ -94,7 +94,7 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
         materials.clear()
     }
 
-    private fun gather(frame: Frame, draw: MeshDraw, wantsBloom: Boolean) {
+    private fun gather(frame: Frame, draw: MeshDraw) {
         val mesh = meshes[draw.mesh] ?: return
         for (run in mesh.runs) {
             val material = materials[draw.materials.getOrNull(run.material) ?: draw.materials.firstOrNull() ?: NO_MATERIAL]
@@ -105,7 +105,6 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
             batch.firstIndex = run.firstIndex
             batch.indexCount = run.indexCount
             batch.uniforms = uniforms.meshBlock(frame, material, draw.opacity)
-            batch.emissionUniforms = if (wantsBloom) uniforms.emissionBlock(frame, material) else 0
             batch.selected = draw.selected
         }
     }
@@ -148,7 +147,7 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
         val blocks = setup.blocks
         encoder.pass(GpuPassSpec("emitted", targets.emitted.view, clear = NOTHING, depth = targets.glowDepth.view)) {
             pipeline(pipelines.emission)
-            drawBatches(emission = true)
+            drawBatches()
         }
         for (source in listOf(sized.emitted, sized.glow)) {
             encoder.pass(GpuPassSpec("blur across", targets.blurredAcross.view, clear = NOTHING)) {
@@ -167,11 +166,11 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
         draw(3)
     }
 
-    private fun GpuPass.drawBatches(selectedOnly: Boolean = false, emission: Boolean = false) {
+    private fun GpuPass.drawBatches(selectedOnly: Boolean = false) {
         var bound: MeshEntry? = null
         batches.forEach {
             if (it.selected || !selectedOnly) {
-                if (emission) bindings(it.material.emission, it.emissionUniforms) else bindings(it.material.surface, it.uniforms)
+                bindings(it.material.bindings, it.uniforms)
                 if (it.mesh !== bound) {
                     bound = it.mesh
                     vertices(it.mesh.vertices)
@@ -274,13 +273,6 @@ private fun Uniforms.meshBlock(frame: Frame, material: BoundMaterial, opacity: F
     put(camera.position, opacity.coerceIn(0f, 1f))
     put(material.baseColour, material.surfaceFlag, material.emissionFlag, material.normal)
     put(material.columns, material.rows, material.lobes, (frame.displacement.coerceAtLeast(0f) * 10_000).roundToInt().coerceAtMost(65_535))
-    return offset
-}
-
-private fun Uniforms.emissionBlock(frame: Frame, material: BoundMaterial): Int {
-    val offset = block()
-    put(frame.camera.viewProjection)
-    put(material.emissionFlag, material.columns, material.rows, 0)
     return offset
 }
 

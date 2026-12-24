@@ -12,11 +12,6 @@ internal enum class VertexLayout(val stride: Int, vararg val attributes: VertexA
         VertexAttribute(2, 20, VertexFormat.UNORM8_4),
         VertexAttribute(3, 24, VertexFormat.FLOAT2),
     ),
-    MESH_POSITION_UV(
-        MeshData.VERTEX_BYTES,
-        VertexAttribute(0, 0, VertexFormat.FLOAT3),
-        VertexAttribute(3, 24, VertexFormat.FLOAT2),
-    ),
     LINE(
         28,
         VertexAttribute(0, 0, VertexFormat.FLOAT3),

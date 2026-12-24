@@ -42,7 +42,7 @@ internal class Picture(val width: Int, val height: Int) {
 internal fun FrameReader.picture(frame: Frame, draws: List<MeshDraw>, overlays: Overlays = Overlays()): Picture =
     Picture(frame.width, frame.height).also { picture -> picture.target { render(frame, draws, overlays, it) } }
 
-/** A frame whose camera looks along -Z at the square from -1 to 1. */
+/** A frame whose camera looks along -Z at the square from -1 to 1. With a [slant], what is nearer lies further to the right. */
 internal fun flatFrame(
     width: Int = 64,
     height: Int = 64,
@@ -51,11 +51,13 @@ internal fun flatFrame(
     grid: Grid? = null,
     bloom: Boolean = false,
     scale: Float = 1f,
+    displacement: Float = 0f,
+    slant: Float = 0f,
 ): Frame = Frame(
     width,
     height,
     Camera(
-        viewProjection = floatArrayOf(scale, 0f, 0f, 0f, 0f, scale, 0f, 0f, 0f, 0f, -0.1f, 0f, 0f, 0f, 0f, 1f),
+        viewProjection = floatArrayOf(scale, 0f, 0f, 0f, 0f, scale, 0f, 0f, slant, 0f, -0.1f, 0f, 0f, 0f, 0f, 1f),
         position = floatArrayOf(0f, 0f, 5f),
         viewDirection = floatArrayOf(0f, 0f, 1f),
         right = floatArrayOf(1f, 0f, 0f),
@@ -68,6 +70,7 @@ internal fun flatFrame(
     shading = shading,
     channel = channel,
     bloom = bloom,
+    displacement = displacement,
 )
 
 /** Vertices as [MeshData] describes them. */
@@ -95,11 +98,11 @@ internal class TestMesh(vertexCount: Int, val indices: IntArray) {
 }
 
 /** The square from -[size] to [size], facing the camera, with the texture upright on it. */
-internal fun square(size: Float = 1f): TestMesh = TestMesh(4, intArrayOf(0, 1, 2, 0, 2, 3)).apply {
-    set(0, -size, -size, 0f, 0f, 0f)
-    set(1, size, -size, 0f, 1f, 0f)
-    set(2, size, size, 0f, 1f, 1f)
-    set(3, -size, size, 0f, 0f, 1f)
+internal fun square(size: Float = 1f, z: Float = 0f): TestMesh = TestMesh(4, intArrayOf(0, 1, 2, 0, 2, 3)).apply {
+    set(0, -size, -size, z, 0f, 0f)
+    set(1, size, -size, z, 1f, 0f)
+    set(2, size, size, z, 1f, 1f)
+    set(3, -size, size, z, 0f, 1f)
 }
 
 /** A flat disc of many triangles. */

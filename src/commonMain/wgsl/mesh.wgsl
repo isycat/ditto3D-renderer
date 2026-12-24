@@ -77,15 +77,23 @@ fn height_delta(h: f32) -> f32 {
     return select(dh, 0.0, abs(dh) < 0.0025);
 }
 
+fn displaced(in: VsIn, h: f32) -> vec3<f32> {
+    let disp_scale = f32(u_mesh.udim_grid.w) * 1e-4;
+    return in.a_pos + decode_oct(in.a_oct_normal) * (height_delta(h) * 2.0 * disp_scale);
+}
+
+fn to_clip(pos: vec3<f32>) -> vec4<f32> {
+    var clip = u_mesh.view_proj * vec4<f32>(pos, 1.0);
+    clip.z = (clip.z + clip.w) * 0.5;
+    return clip;
+}
+
 @vertex
 fn vs_main(in: VsIn) -> VsOut {
     var out: VsOut;
-    let vert_n = decode_oct(in.a_oct_normal);
-    let disp_scale = f32(u_mesh.udim_grid.w) * 1e-4;
     let h = sample_vertex_height(in.a_uv0);
-    let displaced_pos = in.a_pos + vert_n * (height_delta(h) * 2.0 * disp_scale);
-    out.world_pos = displaced_pos;
-    out.vert_normal = vert_n;
+    out.world_pos = displaced(in, h);
+    out.vert_normal = decode_oct(in.a_oct_normal);
     var vc = in.a_color.rgb;
     if (vc.r > 0.98 && vc.g > 0.98 && vc.b > 0.98) {
         vc = vec3<f32>(0.71, 0.72, 0.74);
@@ -93,26 +101,43 @@ fn vs_main(in: VsIn) -> VsOut {
     out.color = vc;
     out.uv = in.a_uv0;
     out.disp_h = h;
-    var clip = u_mesh.view_proj * vec4<f32>(displaced_pos, 1.0);
-    clip.z = (clip.z + clip.w) * 0.5;
-    out.clip_pos = clip;
+    out.clip_pos = to_clip(out.world_pos);
     return out;
 }
 
 @vertex
 fn vs_outline_mask(in: VsIn) -> @builtin(position) vec4<f32> {
-    let vert_n = decode_oct(in.a_oct_normal);
-    let disp_scale = f32(u_mesh.udim_grid.w) * 1e-4;
-    let h = sample_vertex_height(in.a_uv0);
-    let displaced_pos = in.a_pos + vert_n * (height_delta(h) * 2.0 * disp_scale);
-    var clip = u_mesh.view_proj * vec4<f32>(displaced_pos, 1.0);
-    clip.z = (clip.z + clip.w) * 0.5;
-    return clip;
+    return to_clip(displaced(in, sample_vertex_height(in.a_uv0)));
 }
 
 @fragment
 fn fs_outline_mask() -> @location(0) vec4<f32> {
     return vec4<f32>(1.0, 0.0, 0.0, 1.0);
+}
+
+struct EmissionVsOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+}
+
+@vertex
+fn vs_emission(in: VsIn) -> EmissionVsOut {
+    var out: EmissionVsOut;
+    out.clip_pos = to_clip(displaced(in, sample_vertex_height(in.a_uv0)));
+    out.uv = in.a_uv0;
+    return out;
+}
+
+@fragment
+fn fs_emission(in: EmissionVsOut) -> @location(0) vec4<f32> {
+    let c = textureSampleLevel(u_emissive_tex, u_sampler, resolve_sample_uv(in.uv), 0.0).rgb;
+    if (u_mesh.tex_flags.z == 0) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
+    let lo = c / 12.92;
+    let hi = pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
+    let decoded = mix(lo, hi, step(vec3<f32>(0.04045), c));
+    return vec4<f32>(select(decoded, c, u_mesh.tex_flags.z == 2), 1.0);
 }
 
 const STUDIO_SOFT1_DIR: vec3<f32> = vec3<f32>(0.5517, 0.7222, 0.4213);
