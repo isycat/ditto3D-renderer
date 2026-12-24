@@ -10,16 +10,14 @@ on:
   push:
     branches: [ dev, main ]
     tags: [ 'release-*' ]
-    paths-ignore: [ '**.md' ]
   pull_request:
-    paths-ignore: [ '**.md' ]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  # A push must not stop a publish halfway.
+  # Pushes run side by side, so that a slow run never holds up the next one.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -132,6 +130,9 @@ jobs:
     # Only a Mac can build every target, and all targets have to be published from one run.
     runs-on: macos-15
     timeout-minutes: 45
+    concurrency:
+      group: publish-${{ github.ref }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -174,6 +175,10 @@ jobs:
           if [ -z "$ISYCAT_REPO_MASTER_TOKEN" ]; then
             echo "::error::The ISYCAT_REPO_MASTER_TOKEN secret is not set"
             exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = branch ] && [ "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" != "$GITHUB_SHA" ]; then
+            echo "::notice::Not published: a newer push will be."
+            exit 0
           fi
           version=()
           if [ "$GITHUB_REF_TYPE" = tag ]; then version=("-PpublishVersion=${GITHUB_REF_NAME#release-}"); fi
