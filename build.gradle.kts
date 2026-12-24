@@ -316,6 +316,8 @@ tasks.named<Jar>("jvmJar") { into("META-INF") { from("LICENSE", "THIRD-PARTY.md"
 
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
+    // Tests say so when they skip a machine without a GPU.
+    testLogging { showStandardStreams = true }
     jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 

@@ -13,6 +13,7 @@ internal fun withRenderer(test: (Renderer) -> Unit) {
         println("Skipped: there is no Vulkan or Metal here")
         return
     }
+    println("Drawing on ${renderer.name}")
     renderer.use(test)
     check(rejected.isEmpty()) { rejected.joinToString("\n") }
 }
