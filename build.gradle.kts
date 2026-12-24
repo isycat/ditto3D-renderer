@@ -205,7 +205,9 @@ kotlin {
     sourceSets {
         commonMain { kotlin.srcDir(shaderSources) }
         commonTest.dependencies { implementation(kotlin("test")) }
-        named { it.startsWith("native") }.configureEach { languageSettings.optIn("kotlinx.cinterop.ExperimentalForeignApi") }
+        named { !it.startsWith("common") && !it.startsWith("wasm") && !it.startsWith("web") }.configureEach {
+            languageSettings.optIn("kotlinx.cinterop.ExperimentalForeignApi")
+        }
         named { it.startsWith("wasmJs") }.configureEach { languageSettings.optIn("kotlin.js.ExperimentalWasmJsInterop") }
     }
 }

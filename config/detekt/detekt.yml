@@ -8,11 +8,18 @@ complexity:
   LongParameterList:
     # Parameters with defaults are optional, not a burden on the caller.
     ignoreDefaultParameters: true
+    # A camera or a grid has as many values as it has.
+    constructorThreshold: 10
   TooManyFunctions:
     ignorePrivate: true
     ignoreOverridden: true
+    # WebGPU's own calls, which the platforms implement.
+    thresholdInInterfaces: 15
 
 style:
+  MaxLineLength:
+    # ktlint checks it.
+    active: false
   MagicNumber:
     # Vertex layouts, uniform offsets and shader constants are numbers by nature. Those with a meaning have a name.
     active: false

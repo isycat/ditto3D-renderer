@@ -25,7 +25,4 @@ public class MeshData(
 public data class MaterialRun(val material: Int, val firstIndex: Int, val indexCount: Int)
 
 /** What differs in a mesh from what the renderer was last given. Ranges count vertices and indices, not bytes. */
-public class MeshChange(
-    public val vertices: List<IntRange> = emptyList(),
-    public val indices: List<IntRange> = emptyList(),
-)
+public class MeshChange(public val vertices: List<IntRange> = emptyList(), public val indices: List<IntRange> = emptyList())
