@@ -22,6 +22,9 @@ internal interface Gpu : AutoCloseable {
     /** Copies [area] of an image into the same place of [texture]'s largest level. [image] holds the whole image, 4 bytes a texel. */
     fun write(texture: GpuTexture, area: Area, image: MemoryView)
 
+    /** What computes [texture]'s smaller levels on the processor, or null where the GPU is to draw them. */
+    fun levels(texture: GpuTexture): GpuLevels?
+
     fun sampler(repeats: Boolean, anisotropy: Int): GpuSampler
 
     fun layout(label: String, vararg slots: GpuSlot): GpuLayout
@@ -64,6 +67,12 @@ internal interface GpuTexture : AutoCloseable {
     val view: GpuView
 
     fun level(level: Int): GpuView
+}
+
+/** Keeps a texture's smaller levels in memory too, so that a small change of the image is a small change of each level. */
+internal interface GpuLevels {
+    /** Computes and sends what [areas] of [image], the whole largest level, change in the smaller levels. */
+    fun update(image: MemoryView, areas: List<Area>)
 }
 
 /** Something a shader reads. */

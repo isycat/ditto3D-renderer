@@ -65,6 +65,9 @@ internal class WebGpu(val device: JsDevice, override val name: String, override 
         writeTexture(queue, (texture as WebTexture).js, image.array, stride, area.x, area.y, area.width, area.height)
     }
 
+    /** WebAssembly has one thread and no way to read the image in place, so the GPU draws them. */
+    override fun levels(texture: GpuTexture): GpuLevels? = null
+
     override fun sampler(repeats: Boolean, anisotropy: Int): GpuSampler =
         WebSampler(createSampler(device, if (repeats) "repeat" else "clamp-to-edge", anisotropy))
 

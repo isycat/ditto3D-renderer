@@ -4,3 +4,61 @@ headerFilter = webgpu.h wgpu.h
 linkerOpts.mingw = -ld3dcompiler_47 -lws2_32 -luserenv -lbcrypt -lntdll -lgdi32 -lopengl32 -lole32 -loleaut32 -lruntimeobject
 linkerOpts.linux = -lpthread -ldl -lm
 linkerOpts.osx = -framework Metal -framework QuartzCore -framework Foundation -framework CoreGraphics -framework IOKit -framework IOSurface
+---
+
+#include <stdint.h>
+
+// Rows of a texture's smaller level: each texel is the mean of the 2x2 texels it covers. Here and not in Kotlin, because
+// the C compiler computes many texels at once.
+
+static inline uint32_t ditto3d_mean_of_numbers(uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+    const uint32_t pair = 0x00FF00FFu, halves = 0x00020002u;
+    uint32_t high = ((a >> 8) & pair) + ((b >> 8) & pair) + ((c >> 8) & pair) + ((d >> 8) & pair) + halves;
+    uint32_t low = (a & pair) + (b & pair) + (c & pair) + (d & pair) + halves;
+    return (((high >> 2) & pair) << 8) | ((low >> 2) & pair);
+}
+
+static inline uint32_t ditto3d_mean_of_light(const uint16_t *light, const uint8_t *colour, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+    if (a == b && a == c && a == d) return a;
+    uint32_t mean = (((a >> 24) + (b >> 24) + (c >> 24) + (d >> 24) + 2) >> 2) << 24;
+    for (int shift = 0; shift < 24; shift += 8) {
+        uint32_t sum = (uint32_t) light[(a >> shift) & 255] + light[(b >> shift) & 255] + light[(c >> shift) & 255] + light[(d >> shift) & 255];
+        mean |= (uint32_t) colour[sum >> 6] << shift;
+    }
+    return mean;
+}
+
+// Texels [start, end) of a row from the two rows above it in the pyramid, whose last column is last_x. The tables are for
+// colours, whose mean is one of light: 16 bits of light for each sRGB byte, and the byte for each 12 bits of light.
+static void ditto3d_shrink_row(
+    const uint32_t *restrict above, const uint32_t *restrict below, uint32_t *restrict into,
+    int start, int end, int last_x, const uint16_t *restrict light, const uint8_t *restrict colour
+) {
+    int pairs = end < (last_x + 1) / 2 ? end : (last_x + 1) / 2;
+    int x = start;
+    if (light) {
+        for (; x < pairs; x++) into[x] = ditto3d_mean_of_light(light, colour, above[2 * x], above[2 * x + 1], below[2 * x], below[2 * x + 1]);
+    } else {
+        for (; x < pairs; x++) into[x] = ditto3d_mean_of_numbers(above[2 * x], above[2 * x + 1], below[2 * x], below[2 * x + 1]);
+    }
+    for (; x < end; x++) {
+        int l = 2 * x < last_x ? 2 * x : last_x, r = 2 * x + 1 < last_x ? 2 * x + 1 : last_x;
+        into[x] = light ? ditto3d_mean_of_light(light, colour, above[l], above[r], below[l], below[r])
+                        : ditto3d_mean_of_numbers(above[l], above[r], below[l], below[r]);
+    }
+}
+
+// Rows [top, bottom) of a level.
+static void ditto3d_shrink_rows(
+    const uint32_t *larger, int larger_width, int larger_height, uint32_t *smaller, int width,
+    int left, int right, int top, int bottom, const uint16_t *light, const uint8_t *colour
+) {
+    for (int y = top; y < bottom; y++) {
+        int first = 2 * y < larger_height ? 2 * y : larger_height - 1;
+        int second = first + 1 < larger_height ? first + 1 : larger_height - 1;
+        ditto3d_shrink_row(
+            larger + (int64_t) first * larger_width, larger + (int64_t) second * larger_width, smaller + (int64_t) y * width,
+            left, right, larger_width - 1, light, colour
+        );
+    }
+}

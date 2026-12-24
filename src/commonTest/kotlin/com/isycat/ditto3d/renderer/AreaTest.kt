@@ -19,4 +19,12 @@ class AreaTest {
     fun aSumCoversBothAreas() {
         assertEquals(Area(1, 2, 9, 8), Area(1, 5, 2, 5) + Area(4, 2, 6, 1))
     }
+
+    @Test
+    fun areasAreJoinedOnlyWhereThatAddsLittle() {
+        val far = listOf(Area(0, 0, 90, 90), Area(900, 900, 90, 90))
+        assertEquals(far, far.joined())
+        assertEquals(listOf(Area(0, 0, 200, 90)), listOf(Area(0, 0, 90, 90), Area(100, 0, 100, 90)).joined())
+        assertEquals(listOf(Area(0, 0, 60, 60)), listOf(Area(0, 0, 1, 1), Area(59, 59, 1, 1)).joined())
+    }
 }

@@ -27,6 +27,8 @@ internal class NativeGpu(
 ) : Gpu {
     private val queue = checkNotNull(wgpuDeviceGetQueue(device))
 
+    private val threads = RowThreads()
+
     override fun buffer(label: String, bytes: Long, use: GpuBufferUse): NativeBuffer = buffer(
         label,
         bytes,
@@ -80,13 +82,19 @@ internal class NativeGpu(
         NativeTexture(checkNotNull(wgpuDeviceCreateTexture(device, descriptor.ptr)), spec)
     }
 
-    override fun write(texture: GpuTexture, area: Area, image: MemoryView): Unit = memScoped {
-        val stride = texture.spec.width.toLong() * 4
+    override fun levels(texture: GpuTexture): GpuLevels =
+        NativeLevels(texture.spec, threads) { level, area, image -> write(texture, level, area, image) }
+
+    override fun write(texture: GpuTexture, area: Area, image: MemoryView): Unit = write(texture, level = 0, area, image)
+
+    private fun write(texture: GpuTexture, level: Int, area: Area, image: MemoryView): Unit = memScoped {
+        val stride = (texture.spec.width shr level).coerceAtLeast(1) * 4L
         val start = area.y * stride + area.x * 4L
         val bytes = (area.height - 1) * stride + area.width * 4L
         require(start + bytes <= image.bytes) { "Reads ${start + bytes} bytes of ${image.bytes}" }
         val place = alloc<WGPUTexelCopyTextureInfo>()
         place.texture = (texture as NativeTexture).wgpu
+        place.mipLevel = level.convert()
         place.origin.x = area.x.convert()
         place.origin.y = area.y.convert()
         place.aspect = WGPUTextureAspect_All
@@ -276,6 +284,7 @@ internal class NativeGpu(
     }
 
     override fun close() {
+        threads.close()
         poll(wait = true)
         wgpuQueueRelease(queue)
         wgpuDeviceRelease(device)

@@ -26,20 +26,28 @@ internal class Textures(private val gpu: Gpu, private val pipelines: Pipelines) 
         val entry = kept ?: create(id, GpuTextureSpec("texture", width, height, format, levels(width, height), target = true))
         val whole = Area(0, 0, width, height)
         gpu.write(entry.texture, whole, pixels)
-        entry.outdate(whole)
-        outdated += entry
+        changed(entry, pixels, listOf(whole))
     }
 
     fun update(id: Long, pixels: MemoryView, areas: List<Area>) {
         val entry = requireNotNull(entries[id]) { "There is no texture $id" }
         require(pixels.bytes >= entry.spec.width.toLong() * entry.spec.height * 4) { "Too few pixels for the whole texture" }
-        for (area in areas) {
-            if (area.width == 0 || area.height == 0) continue
+        val some = areas.filter { it.width > 0 && it.height > 0 }
+        for (area in some) {
             require(area.x >= 0 && area.y >= 0 && area.right <= entry.spec.width && area.bottom <= entry.spec.height) {
                 "$area reaches out of the texture"
             }
             gpu.write(entry.texture, area, pixels)
-            entry.outdate(area)
+        }
+        changed(entry, pixels, some)
+    }
+
+    private fun changed(entry: TextureEntry, pixels: MemoryView, areas: List<Area>) {
+        if (areas.isEmpty() || entry.spec.levels == 1) return
+        if (entry.levels != null) {
+            entry.levels.update(pixels, areas)
+        } else {
+            areas.forEach(entry::outdate)
             outdated += entry
         }
     }
@@ -51,7 +59,7 @@ internal class Textures(private val gpu: Gpu, private val pipelines: Pipelines) 
         version++
     }
 
-    /** Brings the smaller levels of every changed texture up to date. */
+    /** Draws the smaller levels of every changed texture, where the processor has not computed them. */
     fun drawLevels(encoder: GpuEncoder) {
         for (entry in outdated) entry.drawLevels(encoder, gpu, pipelines)
         outdated.clear()
@@ -60,7 +68,8 @@ internal class Textures(private val gpu: Gpu, private val pipelines: Pipelines) 
     private fun create(id: Long, spec: GpuTextureSpec): TextureEntry {
         remove(id)
         version++
-        return TextureEntry(gpu.texture(spec)).also { entries[id] = it }
+        val texture = gpu.texture(spec)
+        return TextureEntry(texture, gpu.levels(texture)).also { entries[id] = it }
     }
 
     private fun plain(label: String, blue: Int, green: Int, red: Int): PlainTexture =
@@ -84,7 +93,7 @@ internal class Textures(private val gpu: Gpu, private val pipelines: Pipelines) 
 
 internal class PlainTexture(val texture: GpuTexture, val red: Int, val green: Int, val blue: Int)
 
-internal class TextureEntry(val texture: GpuTexture) : AutoCloseable {
+internal class TextureEntry(val texture: GpuTexture, val levels: GpuLevels?) : AutoCloseable {
     val spec: GpuTextureSpec get() = texture.spec
     private val changed = ArrayList<Area>()
     private var largerLevels: List<GpuBindings> = emptyList()
