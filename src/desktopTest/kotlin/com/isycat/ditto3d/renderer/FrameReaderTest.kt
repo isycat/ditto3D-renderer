@@ -1,10 +1,11 @@
 package com.isycat.ditto3d.renderer
 
-import platform.posix.usleep
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 class FrameReaderTest {
     private val draws = listOf(MeshDraw(1))
@@ -27,7 +28,8 @@ class FrameReaderTest {
         picture.target { target ->
             assertFalse(reader.takeReady(target))
             reader.renderPipelined(flatFrame(), draws, Overlays(), target)
-            while (!reader.takeReady(target)) usleep(1000u)
+            val start = TimeSource.Monotonic.markNow()
+            while (!reader.takeReady(target)) check(start.elapsedNow() < 30.seconds) { "The frame never came" }
             assertFalse(reader.takeReady(target))
         }
         assertEquals(0, picture.differenceTo(reader.picture(flatFrame(), draws)))

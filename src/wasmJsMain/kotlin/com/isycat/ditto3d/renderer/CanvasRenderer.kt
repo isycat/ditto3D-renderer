@@ -1,7 +1,19 @@
 package com.isycat.ditto3d.renderer
 
-/** A renderer on the browser's WebGPU, in a page or a worker, or null if the browser has none. */
-public suspend fun Renderer.Companion.open(): Renderer? = webGpu()?.let(::Renderer)
+/**
+ * A renderer on the browser's WebGPU, in a page or a worker, or null if the browser has none. Edges are [smooth] at the cost
+ * of four samples a pixel.
+ */
+public suspend fun Renderer.Companion.open(smooth: Boolean = true): Renderer? = webGpu(if (smooth) 4 else 1)?.let(::Renderer)
+
+/** Like [Renderer.updateTexture] with only the texels of [areas], one area after the other without gaps. */
+public fun Renderer.updateTexture(id: Long, areas: List<Area>, texels: MemoryView): Unit =
+    textures.update(id, areas) { (gpu as WebGpu).writePacked(it, areas, texels) }
+
+/** Waits until the GPU has drawn everything so far. */
+public suspend fun Renderer.finish() {
+    promised(workDone((gpu as WebGpu).device.queue))
+}
 
 /** Shows frames in [canvas], an `HTMLCanvasElement` or an `OffscreenCanvas`, whose size it sets to the frame's. */
 public class CanvasRenderer(private val renderer: Renderer, canvas: JsAny) : AutoCloseable {

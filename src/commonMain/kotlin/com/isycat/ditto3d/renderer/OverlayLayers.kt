@@ -17,6 +17,8 @@ internal class OverlayLayers(gpu: Gpu, pipelines: Pipelines) : AutoCloseable {
         Layer(pipelines.topPoints, OverlayBuffer(gpu, "top points", VertexLayout.POINT), true, Overlays::topPoints),
     )
 
+    val sentBytes: Long get() = layers.sumOf { it.buffer.sentBytes }
+
     fun update(overlays: Overlays) {
         for (layer in layers) layer.buffer.update(layer.vertices(overlays))
     }

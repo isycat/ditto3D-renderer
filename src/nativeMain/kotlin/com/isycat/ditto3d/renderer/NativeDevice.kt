@@ -12,12 +12,7 @@ import kotlinx.cinterop.readValue
 import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.useContents
 
-/**
- * A renderer on the fastest GPU, or null if there is no Vulkan or Metal to draw with.
- *
- * [onError] is told what WebGPU rejects while the renderer is used, on any thread.
- */
-public fun Renderer.Companion.open(onError: (String) -> Unit): Renderer? = nativeGpu(onError)?.let(::Renderer)
+public actual fun Renderer.Companion.open(onError: (String) -> Unit): Renderer? = nativeGpu(onError)?.let(::Renderer)
 
 internal fun nativeGpu(onError: (String) -> Unit): NativeGpu? = memScoped {
     val options = alloc<WGPUInstanceExtras>()

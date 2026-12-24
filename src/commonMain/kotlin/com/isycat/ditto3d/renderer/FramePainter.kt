@@ -17,6 +17,8 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
     private var outlineMaskKey = LongList()
     private var spareKey = LongList()
 
+    val sentOverlayBytes: Long get() = overlayLayers.sentBytes
+
     var outlineMasksDrawn = 0
         private set
 

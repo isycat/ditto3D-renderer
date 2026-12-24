@@ -5,6 +5,8 @@ package com.isycat.ditto3d.renderer
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
+import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
+import kotlin.wasm.unsafe.wasmMemory
 
 /** The parts of the browser's `GPUDevice` that take no descriptor. */
 internal external interface JsDevice : JsAny {
@@ -73,8 +75,12 @@ internal fun writeBuffer(queue: JsAny, buffer: JsAny, offset: Double, data: JsAn
     js("queue.writeBuffer(buffer, offset, data, start, size)")
 
 /** Sends [size] bytes of this module's own memory, which start at [address]. */
-internal fun writeBufferFromHere(queue: JsAny, buffer: JsAny, address: Int, size: Int): Unit =
-    js("queue.writeBuffer(buffer, 0, wasmExports.memory.buffer, address >>> 0, size)")
+@OptIn(UnsafeWasmMemoryApi::class)
+internal fun writeBufferFromHere(queue: JsAny, buffer: JsAny, address: Int, size: Int) =
+    writeBuffer(queue, buffer, wasmMemory, address, size)
+
+private fun writeBuffer(queue: JsAny, buffer: JsAny, memory: JsAny, address: Int, size: Int): Unit =
+    js("queue.writeBuffer(buffer, 0, memory.buffer, address >>> 0, size)")
 
 internal fun createTexture(
     device: JsAny,
@@ -114,6 +120,13 @@ internal fun writeTexture(queue: JsAny, texture: JsAny, image: JsAny, stride: In
             queue.writeTexture({ texture, origin: [x, y] }, data, { offset, bytesPerRow }, [width, height]);
         }""",
 )
+
+/** Sends [width] by [height] texels that start at [offset] and have no gaps between their rows. */
+internal fun writePackedTexture(queue: JsAny, texture: JsAny, texels: JsAny, offset: Int, x: Int, y: Int, width: Int, height: Int): Unit =
+    js("queue.writeTexture({ texture, origin: [x, y] }, texels, { offset, bytesPerRow: width * 4 }, [width, height])")
+
+/** A promise that settles once the GPU has done everything it was given so far. */
+internal fun workDone(queue: JsAny): JsAny = js("queue.onSubmittedWorkDone()")
 
 internal fun createSampler(device: JsAny, addressMode: String, maxAnisotropy: Int): JsAny = js(
     """device.createSampler({

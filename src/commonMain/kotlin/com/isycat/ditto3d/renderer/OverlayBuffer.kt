@@ -8,6 +8,9 @@ internal class OverlayBuffer(private val gpu: Gpu, private val label: String, pr
     var buffer: GpuBuffer? = null
         private set
 
+    var sentBytes = 0L
+        private set
+
     val vertexCount: Int get() = (bytes / layout.stride).toInt()
 
     fun update(vertices: OverlayVertices) {
@@ -16,6 +19,7 @@ internal class OverlayBuffer(private val gpu: Gpu, private val label: String, pr
         version = vertices.version
         bytes = vertices.bytes
         if (bytes == 0L) return
+        sentBytes += bytes
         val target = buffer?.takeIf { it.bytes >= bytes } ?: grow()
         if (vertices.memory != null) gpu.write(target, 0, vertices.memory, 0, bytes) else vertices.floats?.let { gpu.write(target, it) }
     }
