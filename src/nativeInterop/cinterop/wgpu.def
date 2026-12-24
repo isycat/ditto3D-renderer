@@ -1,0 +1,6 @@
+package = com.isycat.ditto3d.renderer.wgpu
+headers = webgpu.h wgpu.h
+headerFilter = webgpu.h wgpu.h
+linkerOpts.mingw = -ld3dcompiler_47 -lws2_32 -luserenv -lbcrypt -lntdll -lgdi32 -lopengl32 -lole32 -loleaut32 -lpropsys -lruntimeobject
+linkerOpts.linux = -lpthread -ldl -lm
+linkerOpts.osx = -framework Metal -framework QuartzCore -framework Foundation -framework CoreGraphics -framework IOKit -framework IOSurface
