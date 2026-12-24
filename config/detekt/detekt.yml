@@ -11,6 +11,8 @@ complexity:
     # A camera or a grid has as many values as it has.
     constructorThreshold: 10
   TooManyFunctions:
+    # A binding to a browser call is one function each.
+    excludes: ['**/wasmJsMain/**']
     ignorePrivate: true
     ignoreOverridden: true
     # WebGPU's own calls, which the platforms implement.
@@ -23,3 +25,8 @@ style:
   MagicNumber:
     # Vertex layouts, uniform offsets and shader constants are numbers by nature. Those with a meaning have a name.
     active: false
+  UnusedParameter:
+    # Parameters used in js("...") look unused to detekt.
+    excludes: ['**/wasmJsMain/**']
+  UnusedPrivateMember:
+    excludes: ['**/wasmJsMain/**']
