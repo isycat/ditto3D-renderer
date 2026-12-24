@@ -14,14 +14,19 @@ internal class Targets(gpu: Gpu, val width: Int, val height: Int) : AutoCloseabl
     val depth =
         gpu.texture(GpuTextureSpec("depth", width, height, GpuFormat.DEPTH24, samples = gpu.samples, target = true, sampled = false))
     val outlineMask = gpu.texture(GpuTextureSpec("outline mask", width, height, GpuFormat.R8, target = true))
+
+    /** The light that surfaces give off, as it is. */
+    val emitted = gpu.texture(GpuTextureSpec("emitted", glowWidth, glowHeight, GpuFormat.RGBA16F, target = true))
+
+    /** The same light blurred. [blurredAcross] is a step on the way to it. */
     val glow = gpu.texture(GpuTextureSpec("glow", glowWidth, glowHeight, GpuFormat.RGBA16F, target = true))
-    val blurredGlow = gpu.texture(GpuTextureSpec("blurred glow", glowWidth, glowHeight, GpuFormat.RGBA16F, target = true))
+    val blurredAcross = gpu.texture(GpuTextureSpec("blurred across", glowWidth, glowHeight, GpuFormat.RGBA16F, target = true))
     val glowDepth =
         gpu.texture(GpuTextureSpec("glow depth", glowWidth, glowHeight, GpuFormat.DEPTH24, target = true, sampled = false))
 
     override fun close() {
         colour?.close()
-        listOf(depth, outlineMask, glow, blurredGlow, glowDepth).forEach { it.close() }
+        listOf(depth, outlineMask, emitted, glow, blurredAcross, glowDepth).forEach { it.close() }
     }
 
     private companion object {

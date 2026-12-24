@@ -27,6 +27,7 @@ internal class Pipelines(private val gpu: Gpu) {
     val emissionLayout = gpu.layout("emission", GpuSlot.Uniforms(EMISSION_BYTES), GpuSlot.Sampler(), GpuSlot.Texture())
     val outlineLayout = gpu.layout("outline", GpuSlot.Uniforms(OUTLINE_BYTES), GpuSlot.Sampler(), GpuSlot.Texture())
     val blurLayout = gpu.layout("blur", GpuSlot.Uniforms(BLUR_BYTES), GpuSlot.Sampler(), GpuSlot.Texture())
+    val bloomLayout = gpu.layout("bloom", GpuSlot.Uniforms(BLUR_BYTES), GpuSlot.Sampler(), GpuSlot.Texture(), GpuSlot.Texture())
     val mipLayout = gpu.layout("mip", GpuSlot.Texture())
 
     val backdrop = gpu.pipeline(
@@ -95,7 +96,7 @@ internal class Pipelines(private val gpu: Gpu) {
     val bloom = gpu.pipeline(
         GpuPipelineSpec(
             "bloom",
-            blurLayout,
+            bloomLayout,
             bloomShader,
             "vs_quad",
             "fs_comp",

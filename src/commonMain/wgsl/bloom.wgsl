@@ -44,7 +44,7 @@ fn fs_emissive(in: EmVsOut) -> @location(0) vec4<f32> {
     let hi = pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
     let decoded = mix(lo, hi, step(vec3<f32>(0.04045), c));
     let lin = select(decoded, c, u_em.flags.x == 2);
-    return vec4<f32>(lin * 2.4, 1.0);
+    return vec4<f32>(lin, 1.0);
 }
 
 struct BlurUniforms {
@@ -55,6 +55,7 @@ struct BlurUniforms {
 @group(0) @binding(0) var<uniform> u_blur: BlurUniforms;
 @group(0) @binding(1) var u_blur_sampler: sampler;
 @group(0) @binding(2) var u_blur_tex: texture_2d<f32>;
+@group(0) @binding(3) var u_glow_tex: texture_2d<f32>;
 
 struct QuadVsOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -88,8 +89,11 @@ fn fs_blur(in: QuadVsOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_comp(in: QuadVsOut) -> @location(0) vec4<f32> {
-    let hdr = textureSampleLevel(u_blur_tex, u_blur_sampler, in.uv, 0.0).rgb * u_blur.step_intensity.z;
-    let c = max(hdr / (vec3<f32>(1.0) + hdr), vec3<f32>(0.0));
+    // Only the halo around a glowing area. The area itself already shows the light its material emits.
+    let blurred = textureSampleLevel(u_blur_tex, u_blur_sampler, in.uv, 0.0).rgb;
+    let glow = textureSampleLevel(u_glow_tex, u_blur_sampler, in.uv, 0.0).rgb;
+    let hdr = max(blurred - glow, vec3<f32>(0.0)) * u_blur.step_intensity.z;
+    let c = hdr / (vec3<f32>(1.0) + hdr);
     let lo = c * 12.92;
     let hi = 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055);
     let srgb = mix(lo, hi, step(vec3<f32>(0.0031308), c));
