@@ -20,7 +20,8 @@ public class CanvasRenderer(private val renderer: Renderer, canvas: JsAny) : Aut
     private val output = CanvasOutput(renderer.gpu as WebGpu, canvas)
 
     public fun render(frame: Frame, draws: List<MeshDraw>, overlays: Overlays): Unit =
-        renderer.draw(frame, draws, overlays, output.view(frame.width, frame.height))
+        // A canvas without an area makes the browser drop the whole frame, and with it the smaller levels of new textures.
+        renderer.draw(frame, draws, overlays, output.view(frame.width.coerceAtLeast(1), frame.height.coerceAtLeast(1)))
 
     override fun close(): Unit = output.close()
 }
