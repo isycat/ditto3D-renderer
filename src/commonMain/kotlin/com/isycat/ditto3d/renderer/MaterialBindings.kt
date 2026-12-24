@@ -68,10 +68,10 @@ internal class MaterialBindings(
     private fun TextureEntry?.orElse(plain: PlainTexture): GpuView = (this?.texture ?: plain.texture).view
 
     /** 0 for no texture, 1 if reading it gives sRGB numbers and 2 if it gives light. */
-    private fun TextureEntry?.colourFlag(): Int = when (this?.spec?.format) {
+    private fun TextureEntry?.colourFlag(): Int = when (this?.spec?.format?.srgb) {
         null -> 0
-        GpuFormat.BGRA8_SRGB -> 2
-        else -> 1
+        true -> 2
+        false -> 1
     }
 
     private companion object {

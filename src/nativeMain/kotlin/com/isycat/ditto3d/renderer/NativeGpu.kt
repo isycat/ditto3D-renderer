@@ -304,6 +304,8 @@ internal val GpuFormat.wgpu: WGPUTextureFormat
     get() = when (this) {
         GpuFormat.BGRA8 -> WGPUTextureFormat_BGRA8Unorm
         GpuFormat.BGRA8_SRGB -> WGPUTextureFormat_BGRA8UnormSrgb
+        GpuFormat.RGBA8 -> WGPUTextureFormat_RGBA8Unorm
+        GpuFormat.RGBA8_SRGB -> WGPUTextureFormat_RGBA8UnormSrgb
         GpuFormat.R8 -> WGPUTextureFormat_R8Unorm
         GpuFormat.RGBA16F -> WGPUTextureFormat_RGBA16Float
         GpuFormat.DEPTH24 -> WGPUTextureFormat_Depth24Plus

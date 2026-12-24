@@ -42,7 +42,7 @@ internal class NativeLevels(
 
     private fun shrink(larger: CPointer<UIntVar>, smaller: CPointer<UIntVar>, level: Int, area: Area) = LIGHT.usePinned { light ->
         COLOUR.usePinned { colour ->
-            val isColour = spec.format == GpuFormat.BGRA8_SRGB
+            val isColour = spec.format.srgb
             threads.each(area) { top, bottom ->
                 ditto3d_shrink_rows(
                     larger,

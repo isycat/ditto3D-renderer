@@ -47,6 +47,15 @@ internal class Meshes(private val gpu: Gpu) : AutoCloseable {
         send(entry.vertices, vertices, count.toInt(), ranges, MeshData.VERTEX_BYTES)
     }
 
+    fun replaceVertices(id: Long, first: Int, vertices: MemoryView) {
+        val entry = requireNotNull(entries[id]) { "There is no mesh $id" }
+        val start = first.toLong() * MeshData.VERTEX_BYTES
+        require(first >= 0 && start + vertices.bytes <= entry.vertices.bytes) { "Mesh $id does not have that many vertices" }
+        version++
+        gpu.write(entry.vertices, start, vertices, 0, vertices.bytes)
+        sentBytes += vertices.bytes
+    }
+
     fun remove(id: Long) {
         entries.remove(id)?.close()
         version++

@@ -8,7 +8,7 @@ package com.isycat.ditto3d.renderer
 public class Renderer internal constructor(internal val gpu: Gpu) : AutoCloseable {
     private val pipelines = Pipelines(gpu)
     private val meshes = Meshes(gpu)
-    private val textures = Textures(gpu, pipelines)
+    internal val textures = Textures(gpu, pipelines)
     private val painter = FramePainter(gpu, pipelines, meshes, textures)
 
     /** The graphics API and the device, such as "Vulkan (GeForce RTX 4090)". */
@@ -39,12 +39,20 @@ public class Renderer internal constructor(internal val gpu: Gpu) : AutoCloseabl
 
     public fun removeMesh(id: Long): Unit = meshes.remove(id)
 
+    /** Moves the vertices from [first] on of a mesh whose triangles stay. [vertices] are only those. */
+    public fun replaceVertices(id: Long, first: Int, vertices: MemoryView): Unit = meshes.replaceVertices(id, first, vertices)
+
     /**
-     * [pixels] are rows from the top, each pixel a blue, green, red and alpha byte. [colour] says that they are sRGB
-     * colours, and not plain numbers such as roughness or normals.
+     * [pixels] are rows from the top, 4 bytes a pixel in the given [order]. [colour] says that they are sRGB colours, and
+     * not plain numbers such as roughness or normals.
      */
-    public fun setTexture(id: Long, width: Int, height: Int, pixels: MemoryView, colour: Boolean): Unit =
-        textures.set(id, width, height, pixels, colour)
+    public fun setTexture(id: Long, width: Int, height: Int, pixels: MemoryView, colour: Boolean, order: PixelOrder = PixelOrder.BGRA) {
+        val format = when (order) {
+            PixelOrder.BGRA -> if (colour) GpuFormat.BGRA8_SRGB else GpuFormat.BGRA8
+            PixelOrder.RGBA -> if (colour) GpuFormat.RGBA8_SRGB else GpuFormat.RGBA8
+        }
+        textures.set(id, width, height, format, pixels)
+    }
 
     /** Sends [areas] of a texture again. [pixels] is the whole texture. */
     public fun updateTexture(id: Long, pixels: MemoryView, areas: List<Area>): Unit = textures.update(id, pixels, areas)
@@ -69,3 +77,6 @@ public class Renderer internal constructor(internal val gpu: Gpu) : AutoCloseabl
 
     public companion object
 }
+
+/** The order of a pixel's bytes. The last one is alpha. */
+public enum class PixelOrder { BGRA, RGBA }

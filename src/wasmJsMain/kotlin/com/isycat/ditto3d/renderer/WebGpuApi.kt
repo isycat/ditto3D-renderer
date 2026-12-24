@@ -115,6 +115,13 @@ internal fun writeTexture(queue: JsAny, texture: JsAny, image: JsAny, stride: In
         }""",
 )
 
+/** Sends [width] by [height] texels that start at [offset] and have no gaps between their rows. */
+internal fun writePackedTexture(queue: JsAny, texture: JsAny, texels: JsAny, offset: Int, x: Int, y: Int, width: Int, height: Int): Unit =
+    js("queue.writeTexture({ texture, origin: [x, y] }, texels, { offset, bytesPerRow: width * 4 }, [width, height])")
+
+/** A promise that settles once the GPU has done everything it was given so far. */
+internal fun workDone(queue: JsAny): JsAny = js("queue.onSubmittedWorkDone()")
+
 internal fun createSampler(device: JsAny, addressMode: String, maxAnisotropy: Int): JsAny = js(
     """device.createSampler({
             addressModeU: addressMode, addressModeV: addressMode, maxAnisotropy,

@@ -105,10 +105,10 @@ internal class Pipelines(private val gpu: Gpu) {
             samples = samples,
         ),
     )
-    private val mip = mip(GpuFormat.BGRA8)
-    private val colourMip = mip(GpuFormat.BGRA8_SRGB)
+    private val mips = HashMap<GpuFormat, GpuPipeline>()
 
-    fun mips(format: GpuFormat): GpuPipeline = if (format == GpuFormat.BGRA8_SRGB) colourMip else mip
+    /** Draws a smaller level of a texture. Apps use only some of the formats, so each is made when it is needed. */
+    fun mips(format: GpuFormat): GpuPipeline = mips.getOrPut(format) { mip(format) }
 
     private fun mesh(label: String, depth: GpuDepth) = gpu.pipeline(
         GpuPipelineSpec(

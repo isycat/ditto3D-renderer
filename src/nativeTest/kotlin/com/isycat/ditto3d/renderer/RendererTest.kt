@@ -84,6 +84,30 @@ class RendererTest {
     }
 
     @Test
+    fun replacedVerticesLookLikeAWholeUpload() = withRenderer { renderer ->
+        val mesh = disc(corners = 200, radius = 0.6f)
+        mesh.data { renderer.setMesh(1, it) }
+        for (i in 11..20) mesh.set(i, 0f, 0.9f, 0f)
+        val part = mesh.vertices.copyOfRange(11 * 12, 21 * 12)
+        part.view { renderer.replaceVertices(1, 11, it) }
+        mesh.data { renderer.setMesh(2, it) }
+        FrameReader(renderer).use { reader ->
+            assertEquals(0, reader.picture(flatFrame(), listOf(MeshDraw(1))).differenceTo(reader.picture(flatFrame(), listOf(MeshDraw(2)))))
+        }
+    }
+
+    @Test
+    fun aTextureOfTheOtherByteOrderLooksTheSame() = withRenderer { renderer ->
+        square(size = 0.5f).data { renderer.setMesh(1, it) }
+        intArrayOf(0xFF2060E0.toInt()).view { renderer.setTexture(1, 1, 1, it, colour = true) }
+        intArrayOf(0xFFE06020.toInt()).view { renderer.setTexture(2, 1, 1, it, colour = true, PixelOrder.RGBA) }
+        FrameReader(renderer).use { reader ->
+            val (bgra, rgba) = listOf(1L, 2L).map { reader.picture(baseColourOnly, listOf(MeshDraw(1, listOf(Material(baseColour = it))))) }
+            assertEquals(0, bgra.differenceTo(rgba))
+        }
+    }
+
+    @Test
     fun aMeshThatOutgrowsItsBuffersIsSentWhole() = withRenderer { renderer ->
         disc(corners = 8, radius = 0.5f).data { renderer.setMesh(1, it) }
         disc(corners = 5000, radius = 0.9f).data {

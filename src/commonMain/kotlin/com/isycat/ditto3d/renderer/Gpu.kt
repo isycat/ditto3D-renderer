@@ -41,7 +41,15 @@ internal interface Gpu : AutoCloseable {
 
 internal enum class GpuBufferUse { VERTICES, INDICES, UNIFORMS }
 
-internal enum class GpuFormat { BGRA8, BGRA8_SRGB, R8, RGBA16F, DEPTH24 }
+internal enum class GpuFormat(val srgb: Boolean = false) {
+    BGRA8,
+    BGRA8_SRGB(srgb = true),
+    RGBA8,
+    RGBA8_SRGB(srgb = true),
+    R8,
+    RGBA16F,
+    DEPTH24,
+}
 
 internal data class GpuTextureSpec(
     val label: String,

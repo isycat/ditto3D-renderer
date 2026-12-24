@@ -4,13 +4,13 @@ import kotlin.wasm.unsafe.Pointer
 import kotlin.wasm.unsafe.UnsafeWasmMemoryApi
 import kotlin.wasm.unsafe.withScopedMemoryAllocator
 
-/** The browser's WebGPU, or null where there is none. Works in a page and in a worker. */
-internal suspend fun webGpu(): WebGpu? {
+/** The browser's WebGPU with at most [mostSamples] a pixel, or null where there is none. Works in a page and in a worker. */
+internal suspend fun webGpu(mostSamples: Int = 4): WebGpu? {
     val adapter = requestAdapter()?.let { promised(it) } ?: return null
     return WebGpu(
         device = checkNotNull(promised(requestDevice(adapter))).unsafeCast<JsDevice>(),
         name = "WebGPU (${adapterName(adapter)})",
-        samples = if (drawsOnProcessor(adapter)) 1 else 4,
+        samples = if (drawsOnProcessor(adapter)) 1 else mostSamples,
     )
 }
 
@@ -63,6 +63,15 @@ internal class WebGpu(val device: JsDevice, override val name: String, override 
     override fun write(texture: GpuTexture, area: Area, image: MemoryView) {
         val stride = texture.spec.width * 4
         writeTexture(queue, (texture as WebTexture).js, image.array, stride, area.x, area.y, area.width, area.height)
+    }
+
+    /** Sends areas whose texels follow one another in [texels] without gaps. */
+    fun writePacked(texture: GpuTexture, areas: List<Area>, texels: MemoryView) {
+        var start = 0
+        for (area in areas) {
+            writePackedTexture(queue, (texture as WebTexture).js, texels.array, start, area.x, area.y, area.width, area.height)
+            start += area.width * area.height * 4
+        }
     }
 
     /** WebAssembly has one thread and no way to read the image in place, so the GPU draws them. */
@@ -147,6 +156,8 @@ internal val GpuFormat.js: String
     get() = when (this) {
         GpuFormat.BGRA8 -> "bgra8unorm"
         GpuFormat.BGRA8_SRGB -> "bgra8unorm-srgb"
+        GpuFormat.RGBA8 -> "rgba8unorm"
+        GpuFormat.RGBA8_SRGB -> "rgba8unorm-srgb"
         GpuFormat.R8 -> "r8unorm"
         GpuFormat.RGBA16F -> "rgba16float"
         GpuFormat.DEPTH24 -> "depth24plus"

@@ -18,15 +18,22 @@ internal class Textures(private val gpu: Gpu, private val pipelines: Pipelines) 
 
     operator fun get(id: Long): TextureEntry? = if (id == 0L) null else entries[id]
 
-    fun set(id: Long, width: Int, height: Int, pixels: MemoryView, colour: Boolean) {
+    fun set(id: Long, width: Int, height: Int, format: GpuFormat, pixels: MemoryView) {
         require(id != 0L) { "0 stands for no texture" }
         require(pixels.bytes >= width.toLong() * height * 4) { "Too few pixels for $width x $height" }
-        val format = if (colour) GpuFormat.BGRA8_SRGB else GpuFormat.BGRA8
         val kept = entries[id]?.takeIf { it.spec.width == width && it.spec.height == height && it.spec.format == format }
         val entry = kept ?: create(id, GpuTextureSpec("texture", width, height, format, levels(width, height), target = true))
         val whole = Area(0, 0, width, height)
         gpu.write(entry.texture, whole, pixels)
         changed(entry, pixels, listOf(whole))
+    }
+
+    /** Sends areas with [send] and has the GPU draw what they change in the smaller levels. */
+    fun update(id: Long, areas: List<Area>, send: (GpuTexture) -> Unit) {
+        val entry = requireNotNull(entries[id]) { "There is no texture $id" }
+        send(entry.texture)
+        areas.forEach(entry::outdate)
+        outdated += entry
     }
 
     fun update(id: Long, pixels: MemoryView, areas: List<Area>) {
