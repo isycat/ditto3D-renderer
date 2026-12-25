@@ -87,11 +87,20 @@ internal class NativeGpu(
 
     override fun write(texture: GpuTexture, area: Area, image: MemoryView): Unit = write(texture, level = 0, area, image)
 
-    private fun write(texture: GpuTexture, level: Int, area: Area, image: MemoryView): Unit = memScoped {
-        val stride = (texture.spec.width shr level).coerceAtLeast(1) * 4L
+    override fun write(texture: GpuTexture, level: Int, texels: IntArray) {
+        val area = texture.spec.whole(level)
+        texels.usePinned { write(texture, level, area, it.addressOf(0), bytes = texels.size * 4L) }
+    }
+
+    private fun write(texture: GpuTexture, level: Int, area: Area, image: MemoryView) {
+        val stride = texture.spec.stride(level)
         val start = area.y * stride + area.x * 4L
         val bytes = (area.height - 1) * stride + area.width * 4L
         require(start + bytes <= image.bytes) { "Reads ${start + bytes} bytes of ${image.bytes}" }
+        write(texture, level, area, image.pointer.reinterpret<ByteVar>() + start, bytes)
+    }
+
+    private fun write(texture: GpuTexture, level: Int, area: Area, from: CPointer<*>?, bytes: Long): Unit = memScoped {
         val place = alloc<WGPUTexelCopyTextureInfo>()
         place.texture = (texture as NativeTexture).wgpu
         place.mipLevel = level.convert()
@@ -99,13 +108,12 @@ internal class NativeGpu(
         place.origin.y = area.y.convert()
         place.aspect = WGPUTextureAspect_All
         val rows = alloc<WGPUTexelCopyBufferLayout>()
-        rows.bytesPerRow = stride.convert()
+        rows.bytesPerRow = texture.spec.stride(level).convert()
         rows.rowsPerImage = area.height.convert()
         val size = alloc<WGPUExtent3D>()
         size.width = area.width.convert()
         size.height = area.height.convert()
         size.depthOrArrayLayers = 1u
-        val from = image.pointer.reinterpret<ByteVar>() + start
         wgpuQueueWriteTexture(queue, place.ptr, from, bytes.convert(), rows.ptr, size.ptr)
     }
 

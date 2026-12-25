@@ -9,6 +9,7 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
     private val clampedSampler = gpu.sampler(repeats = false, anisotropy = 1)
     private val materials = MaterialBindings(gpu, pipelines, textures, uniforms)
     private val overlayLayers = OverlayLayers(gpu, pipelines)
+    private val spots = SpotTexture(gpu)
     private val batches = Batches()
 
     private var fixed: FixedBindings? = null
@@ -19,12 +20,15 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
 
     val sentOverlayBytes: Long get() = overlayLayers.sentBytes
 
+    val gridSpotUpdates: Int get() = spots.updates
+
     var outlineMasksDrawn = 0
         private set
 
     fun paint(encoder: GpuEncoder, frame: Frame, draws: List<MeshDraw>, overlays: Overlays, picture: GpuView) {
         val wantsBloom = frame.bloom && frame.channel == null && frame.shading in GLOWING
         val targets = targets(frame)
+        frame.grid?.spots?.let(spots::update)
         startUniforms(draws)
         val setup = Setup(
             targets,
@@ -187,6 +191,7 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
         targets?.close()
         materials.clear()
         overlayLayers.close()
+        spots.close()
         uniforms.close()
     }
 
@@ -199,7 +204,7 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
             uniforms.put(frame.background.bottom)
         }
 
-        val grid = frame.grid?.let { uniforms.gridBlock(frame.camera, it) } ?: 0
+        val grid = frame.grid?.let { uniforms.gridBlock(frame.camera, it, spots.map) } ?: 0
         val outline = uniforms.block()
 
         init {
@@ -217,7 +222,12 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
     private inner class FixedBindings : AutoCloseable {
         private val buffer = checkNotNull(uniforms.buffer)
         val backdrop = gpu.bindings(pipelines.backdropLayout, GpuResource.Uniforms(buffer, Pipelines.BACKDROP_BYTES))
-        val grid = gpu.bindings(pipelines.gridLayout, GpuResource.Uniforms(buffer, Pipelines.GRID_BYTES))
+        val grid = gpu.bindings(
+            pipelines.gridLayout,
+            GpuResource.Uniforms(buffer, Pipelines.GRID_BYTES),
+            clampedSampler,
+            spots.view,
+        )
         val overlay = gpu.bindings(pipelines.overlayLayout, GpuResource.Uniforms(buffer, Pipelines.OVERLAY_BYTES))
 
         override fun close(): Unit = listOf(backdrop, grid, overlay).forEach { it.close() }
@@ -276,19 +286,20 @@ private fun Uniforms.meshBlock(frame: Frame, material: BoundMaterial, opacity: F
     return offset
 }
 
-private fun Uniforms.gridBlock(camera: Camera, grid: Grid): Int {
+private fun Uniforms.gridBlock(camera: Camera, grid: Grid, map: SpotMap): Int {
     val offset = block()
     val view = camera.viewDirection
     put(camera.viewProjection)
     put(camera.position, if (camera.orthographic) 1f else 0f)
     put(-view[0], -view[1], -view[2], camera.distance)
     put(camera.right, grid.step.coerceAtLeast(1e-4f))
-    put(camera.up, grid.fadeRadius.coerceAtLeast(1f))
+    put(camera.up, grid.fadeRadius.coerceAtLeast(1e-3f))
     put(grid.halfSize)
     put(grid.centre)
     put(grid.lines)
     put(grid.axisX)
     put(grid.axisZ)
+    if (grid.spots == null) put(0f, 0f, 0f, 0f) else put(map.left, map.top, map.texel, 1f)
     return offset
 }
 

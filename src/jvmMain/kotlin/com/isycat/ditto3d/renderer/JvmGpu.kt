@@ -90,9 +90,20 @@ internal class JvmGpu(
 
     override fun write(texture: GpuTexture, area: Area, image: MemoryView): Unit = write(texture, level = 0, area, image)
 
-    private fun write(texture: GpuTexture, level: Int, area: Area, image: MemoryView): Unit = scoped {
-        val stride = (texture.spec.width shr level).coerceAtLeast(1) * 4L
+    override fun write(texture: GpuTexture, level: Int, texels: IntArray) {
+        val bytes = texels.size * 4L
+        val copy = staging(bytes)
+        MemorySegment.copy(texels, 0, copy, JAVA_INT, 0, texels.size)
+        write(texture, level, texture.spec.whole(level), copy.asSlice(0, bytes))
+    }
+
+    private fun write(texture: GpuTexture, level: Int, area: Area, image: MemoryView) {
+        val stride = texture.spec.stride(level)
         val bytes = (area.height - 1) * stride + area.width * 4L
+        write(texture, level, area, image.segment.asSlice(area.y * stride + area.x * 4L, bytes))
+    }
+
+    private fun write(texture: GpuTexture, level: Int, area: Area, from: MemorySegment): Unit = scoped {
         val place = struct(WGPUTexelCopyTextureInfo_SIZE)
         place[WGPUTexelCopyTextureInfo_texture] = (texture as JvmTexture).wgpu
         place[WGPUTexelCopyTextureInfo_mipLevel] = level
@@ -100,13 +111,13 @@ internal class JvmGpu(
         place[WGPUTexelCopyTextureInfo_origin + WGPUOrigin3D_y] = area.y
         place[WGPUTexelCopyTextureInfo_aspect] = WGPUTextureAspect_All
         val rows = struct(WGPUTexelCopyBufferLayout_SIZE)
-        rows[WGPUTexelCopyBufferLayout_bytesPerRow] = stride.toInt()
+        rows[WGPUTexelCopyBufferLayout_bytesPerRow] = texture.spec.stride(level).toInt()
         rows[WGPUTexelCopyBufferLayout_rowsPerImage] = area.height
         val size = struct(WGPUExtent3D_SIZE)
         size[WGPUExtent3D_width] = area.width
         size[WGPUExtent3D_height] = area.height
         size[WGPUExtent3D_depthOrArrayLayers] = 1
-        Wgpu.queueWriteTexture(queue, place, image.segment.asSlice(area.y * stride + area.x * 4L, bytes), bytes, rows, size)
+        Wgpu.queueWriteTexture(queue, place, from, from.byteSize(), rows, size)
     }
 
     override fun sampler(repeats: Boolean, anisotropy: Int): GpuSampler = scoped {

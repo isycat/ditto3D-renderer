@@ -12,7 +12,7 @@ internal class Pipelines(private val gpu: Gpu) {
     private val mipShader = gpu.shader("mip", Shaders.MIP)
 
     val backdropLayout = gpu.layout("backdrop", GpuSlot.Uniforms(BACKDROP_BYTES))
-    val gridLayout = gpu.layout("grid", GpuSlot.Uniforms(GRID_BYTES))
+    val gridLayout = gpu.layout("grid", GpuSlot.Uniforms(GRID_BYTES), GpuSlot.Sampler(), GpuSlot.Texture())
     val overlayLayout = gpu.layout("overlay", GpuSlot.Uniforms(OVERLAY_BYTES))
     val meshLayout = gpu.layout(
         "mesh",
@@ -150,7 +150,7 @@ internal class Pipelines(private val gpu: Gpu) {
 
     companion object {
         const val BACKDROP_BYTES = 32
-        const val GRID_BYTES = 192
+        const val GRID_BYTES = 208
         const val OVERLAY_BYTES = 96
         const val MESH_BYTES = 160
         const val OUTLINE_BYTES = 32

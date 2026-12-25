@@ -30,18 +30,20 @@ internal class WebGpu(val device: JsDevice, override val name: String, override 
         writeBuffer(queue, buffer.js, offset.toDouble(), data.array, start.toDouble(), bytes.toDouble())
     }
 
-    override fun write(buffer: GpuBuffer, data: IntArray, count: Int): Unit = writeInts(buffer, count) { data[it] }
+    override fun write(buffer: GpuBuffer, data: IntArray, count: Int): Unit =
+        withInts(count, { data[it] }) { writeBufferFromHere(queue, buffer.js, it, count * Int.SIZE_BYTES) }
 
-    override fun write(buffer: GpuBuffer, data: FloatArray): Unit = writeInts(buffer, data.size) { data[it].toRawBits() }
+    override fun write(buffer: GpuBuffer, data: FloatArray): Unit =
+        withInts(data.size, { data[it].toRawBits() }) { writeBufferFromHere(queue, buffer.js, it, data.size * Int.SIZE_BYTES) }
 
     /** Kotlin's arrays are out of the browser's reach, so they go through linear memory: one call instead of one per number. */
     @OptIn(UnsafeWasmMemoryApi::class)
-    private inline fun writeInts(buffer: GpuBuffer, count: Int, value: (Int) -> Int) {
+    private inline fun withInts(count: Int, value: (Int) -> Int, send: (address: Int) -> Unit) {
         if (count == 0) return
         withScopedMemoryAllocator { memory ->
             val start = memory.allocate(count * Int.SIZE_BYTES)
             for (i in 0 until count) Pointer(start.address + (i * Int.SIZE_BYTES).toUInt()).storeInt(value(i))
-            writeBufferFromHere(queue, buffer.js, start.address.toInt(), count * Int.SIZE_BYTES)
+            send(start.address.toInt())
         }
     }
 
@@ -63,6 +65,13 @@ internal class WebGpu(val device: JsDevice, override val name: String, override 
     override fun write(texture: GpuTexture, area: Area, image: MemoryView) {
         val stride = texture.spec.width * 4
         writeTexture(queue, (texture as WebTexture).js, image.array, stride, area.x, area.y, area.width, area.height)
+    }
+
+    override fun write(texture: GpuTexture, level: Int, texels: IntArray) {
+        val area = texture.spec.whole(level)
+        withInts(texels.size, { texels[it] }) {
+            writeTextureFromHere(queue, (texture as WebTexture).js, level, it, texels.size * Int.SIZE_BYTES, area.width, area.height)
+        }
     }
 
     /** Sends areas whose texels follow one another in [texels] without gaps. */

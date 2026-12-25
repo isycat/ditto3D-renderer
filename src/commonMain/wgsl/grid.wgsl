@@ -9,9 +9,16 @@ struct GridUniforms {
     line_color: vec4<f32>,
     axis_x_color: vec4<f32>,
     axis_z_color: vec4<f32>,
+    // xy = where the spots' texels start, z = how wide one is, w = whether there are spots
+    spots: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> u_grid: GridUniforms;
+@group(0) @binding(1) var u_spots_sampler: sampler;
+@group(0) @binding(2) var u_spots: texture_2d<f32>;
+
+const SPOTS_SIZE: f32 = 128.0;
+const SPOTS_LAST_LEVEL: f32 = 4.0;
 
 struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -51,6 +58,24 @@ fn grid_ring_alpha(pos: vec2<f32>, fw: vec2<f32>, step_size: f32, ring_fade: f32
     return max(cov_minor * 0.16 * aa * ring_fade, cov_major * 0.32 * aa * ring_fade);
 }
 
+// The spots lie still on the ground, but none is smaller than fade_radius, which changes with the zoom.
+fn spots_strength(pos: vec2<f32>, fade_radius: f32) -> f32 {
+    let texel = u_grid.spots.z;
+    let uv = (pos - u_grid.spots.xy) / (texel * SPOTS_SIZE);
+    let height = textureSampleLevel(u_spots, u_spots_sampler, uv, 0.0).r;
+
+    // Coarser levels round off where the nearest spot changes, in step with how large the least spots are.
+    let level = clamp(log2(fade_radius * 0.25 / texel), 0.0, SPOTS_LAST_LEVEL);
+    let inset = 0.5 * exp2(level) / SPOTS_SIZE;
+    let held = clamp(uv, vec2<f32>(inset), vec2<f32>(1.0 - inset));
+    let near = textureSampleLevel(u_spots, u_spots_sampler, held, level).g * texel;
+    // Outside of the texels, go on from their edge as if the spot lay towards their middle.
+    let away = (uv - held) * texel * SPOTS_SIZE;
+    let outward = (held - 0.5) / max(length(held - 0.5), 1e-4);
+    let far = sqrt(max(near * near + 2.0 * near * dot(away, outward) + dot(away, away), 0.0));
+    return smoothstep(0.0, 0.5, max(height, 1.0 - far / fade_radius));
+}
+
 @fragment
 fn fs_main(in: VsOut) -> FsOut {
     let ortho = u_grid.eye_ortho.w > 0.5;
@@ -83,28 +108,27 @@ fn fs_main(in: VsOut) -> FsOut {
     let ndc_z = clip.z / clip.w;
     let depth = clamp(ndc_z * 0.5 + 0.5, 0.0, 1.0);
 
-    let d_xz = world_pos.xz - center_xz;
-    let dist_sq = dot(d_xz, d_xz);
-    let r0 = max(fade_radius, 1.0);
-    let r1 = r0 * 5.0;
-    let r2 = r0 * 25.0;
-    let f0 = exp(-dist_sq / (r0 * r0));
-    let f1 = exp(-dist_sq / (r1 * r1));
-    let f2 = exp(-dist_sq / (r2 * r2));
-    if (f2 < 0.01) {
+    var strength: f32;
+    if (u_grid.spots.w > 0.5) {
+        strength = spots_strength(world_pos.xz, fade_radius);
+    } else {
+        let d_xz = (world_pos.xz - center_xz) / fade_radius;
+        strength = 1.0 - dot(d_xz, d_xz);
+    }
+    if (strength < 0.01) {
         discard;
     }
 
-    let a0 = grid_ring_alpha(world_pos.xz, fw, minor_step, f0);
-    let a1 = grid_ring_alpha(world_pos.xz, fw, minor_step * 5.0, f1);
-    let a2 = grid_ring_alpha(world_pos.xz, fw, minor_step * 25.0, f2);
+    let a0 = grid_ring_alpha(world_pos.xz, fw, minor_step, strength);
+    let a1 = grid_ring_alpha(world_pos.xz, fw, minor_step * 5.0, strength);
+    let a2 = grid_ring_alpha(world_pos.xz, fw, minor_step * 25.0, strength);
     var alpha = max(a0, max(a1, a2));
     var col = u_grid.line_color.rgb;
 
     let cov_x = clamp(1.0 - abs(world_pos.z) / (fw.y * 1.55), 0.0, 1.0);
     let cov_z = clamp(1.0 - abs(world_pos.x) / (fw.x * 1.55), 0.0, 1.0);
-    let a_x = cov_x * 0.85 * f2;
-    let a_z = cov_z * 0.85 * f2;
+    let a_x = cov_x * 0.85 * strength;
+    let a_z = cov_z * 0.85 * strength;
     if (a_x > alpha) {
         col = u_grid.axis_x_color.rgb;
         alpha = a_x;

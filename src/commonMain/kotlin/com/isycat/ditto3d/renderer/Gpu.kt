@@ -22,6 +22,9 @@ internal interface Gpu : AutoCloseable {
     /** Copies [area] of an image into the same place of [texture]'s largest level. [image] holds the whole image, 4 bytes a texel. */
     fun write(texture: GpuTexture, area: Area, image: MemoryView)
 
+    /** Replaces a whole [level] of [texture] with [texels], which follow one another without gaps. */
+    fun write(texture: GpuTexture, level: Int, texels: IntArray)
+
     /** What computes [texture]'s smaller levels on the processor, or null where the GPU is to draw them. */
     fun levels(texture: GpuTexture): GpuLevels?
 
@@ -62,7 +65,12 @@ internal data class GpuTextureSpec(
     val target: Boolean = false,
     /** Whether shaders read it. */
     val sampled: Boolean = true,
-)
+) {
+    /** The bytes of a row of texels of [level]. */
+    fun stride(level: Int): Long = (width shr level).coerceAtLeast(1) * (if (format == GpuFormat.RGBA16F) 8L else 4L)
+
+    fun whole(level: Int): Area = Area(0, 0, (width shr level).coerceAtLeast(1), (height shr level).coerceAtLeast(1))
+}
 
 internal interface GpuBuffer : AutoCloseable {
     val bytes: Long

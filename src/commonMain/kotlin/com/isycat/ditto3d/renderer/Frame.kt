@@ -38,15 +38,34 @@ public class Background(public val top: FloatArray, public val bottom: FloatArra
 public class Grid(
     /** The world units between its finest lines. */
     public val step: Float,
+    /** How far it reaches from [centre], fading on the way. With [spots], the least radius of a spot in this frame. */
     public val fadeRadius: Float,
-    /** Half its size along X and Z. */
+    /** Half of what the camera sees at a distance of 1, across and up. */
     public val halfSize: FloatArray,
     /** Its middle along X and Z. */
     public val centre: FloatArray,
     public val lines: FloatArray,
     public val axisX: FloatArray,
     public val axisZ: FloatArray,
+    /** Where it shows, or null for all around [centre]. */
+    public val spots: GridSpots? = null,
 )
+
+/**
+ * Round spots on the ground, the only places where a [Grid] shows. It is whole in the inner half of a spot and fades
+ * towards the edge. Spots that lie close to each other become one.
+ *
+ * The renderer works out their picture once and keeps it for as long as the circles stay the same, wherever the camera
+ * goes. Give it the same array again to spare it the comparison, and a new one after a change.
+ */
+public class GridSpots(
+    /** Three numbers for each spot: its middle along X and Z, and its radius. */
+    public val circles: FloatArray,
+) {
+    init {
+        require(circles.isNotEmpty() && circles.size % SpotMap.SPOT == 0) { "${circles.size} numbers are not whole spots" }
+    }
+}
 
 /** How meshes are lit. The order is the shader's. */
 public enum class Shading {

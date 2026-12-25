@@ -125,6 +125,27 @@ internal fun writeTexture(queue: JsAny, texture: JsAny, image: JsAny, stride: In
 internal fun writePackedTexture(queue: JsAny, texture: JsAny, texels: JsAny, offset: Int, x: Int, y: Int, width: Int, height: Int): Unit =
     js("queue.writeTexture({ texture, origin: [x, y] }, texels, { offset, bytesPerRow: width * 4 }, [width, height])")
 
+/** Replaces a whole level of a texture with [size] bytes of this module's own memory, which start at [address]. */
+@OptIn(UnsafeWasmMemoryApi::class)
+internal fun writeTextureFromHere(queue: JsAny, texture: JsAny, level: Int, address: Int, size: Int, width: Int, height: Int) =
+    writeWholeTexture(queue, texture, level, wasmMemory, address, size, width, height)
+
+private fun writeWholeTexture(
+    queue: JsAny,
+    texture: JsAny,
+    level: Int,
+    memory: JsAny,
+    address: Int,
+    size: Int,
+    width: Int,
+    height: Int,
+): Unit = js(
+    """{
+            const texels = new Uint8Array(memory.buffer, address >>> 0, size);
+            queue.writeTexture({ texture, mipLevel: level }, texels, { bytesPerRow: size / height }, [width, height]);
+        }""",
+)
+
 /** A promise that settles once the GPU has done everything it was given so far. */
 internal fun workDone(queue: JsAny): JsAny = js("queue.onSubmittedWorkDone()")
 

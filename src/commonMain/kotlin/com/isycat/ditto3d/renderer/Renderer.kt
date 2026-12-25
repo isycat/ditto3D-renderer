@@ -23,6 +23,9 @@ public class Renderer internal constructor(internal val gpu: Gpu) : AutoCloseabl
     /** How often the selection's outline was drawn anew, and not kept from the frame before. */
     internal val outlineMasksDrawn: Int get() = painter.outlineMasksDrawn
 
+    /** How often the grid's spots were worked out anew, and not kept from the frame before. */
+    internal val gridSpotUpdates: Int get() = painter.gridSpotUpdates
+
     init {
         val encoder = gpu.encoder()
         textures.drawPlain(encoder)
