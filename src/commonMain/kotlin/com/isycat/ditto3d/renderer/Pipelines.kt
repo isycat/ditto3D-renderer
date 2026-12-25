@@ -149,7 +149,7 @@ internal class Pipelines(private val gpu: Gpu) {
         gpu.pipeline(GpuPipelineSpec("mip $format", mipLayout, mipShader, "vs_main", "fs_main", colour = format))
 
     companion object {
-        const val BACKDROP_BYTES = 32
+        const val BACKDROP_BYTES = 64
         const val GRID_BYTES = 208
         const val OVERLAY_BYTES = 96
         const val MESH_BYTES = 160

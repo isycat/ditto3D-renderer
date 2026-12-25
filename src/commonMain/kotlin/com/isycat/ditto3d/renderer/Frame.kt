@@ -32,7 +32,21 @@ public class Camera(
     public val orthographic: Boolean = false,
 )
 
-public class Background(public val top: FloatArray, public val bottom: FloatArray)
+public class Background(
+    public val top: FloatArray,
+    public val bottom: FloatArray,
+    /** A soft light behind everything, or null for none. */
+    public val glow: Glow? = null,
+)
+
+/** A round light that fades evenly from its middle to its edge. */
+public class Glow(
+    public val colour: FloatArray,
+    /** Its middle, as shares of the picture's width and height from the top left. */
+    public val centre: FloatArray,
+    /** Its radius, as a share of the way from its middle to the picture's farthest corner. */
+    public val reach: Float,
+)
 
 /** A grid on the ground, which is the plane through the origin that Y stands on. */
 public class Grid(

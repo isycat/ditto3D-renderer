@@ -1,5 +1,6 @@
 package com.isycat.ditto3d.renderer
 
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /** Turns a [Frame] into render passes. */
@@ -202,6 +203,7 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
         init {
             uniforms.put(frame.background.top)
             uniforms.put(frame.background.bottom)
+            uniforms.putGlow(frame.background.glow, targets.width, targets.height)
         }
 
         val grid = frame.grid?.let { uniforms.gridBlock(frame.camera, it, spots.map) } ?: 0
@@ -284,6 +286,18 @@ private fun Uniforms.meshBlock(frame: Frame, material: BoundMaterial, opacity: F
     put(material.baseColour, material.surfaceFlag, material.emissionFlag, material.normal)
     put(material.columns, material.rows, material.lobes, (frame.displacement.coerceAtLeast(0f) * 10_000).roundToInt().coerceAtMost(65_535))
     return offset
+}
+
+private fun Uniforms.putGlow(glow: Glow?, width: Int, height: Int) {
+    if (glow == null) {
+        repeat(2) { put(0f, 0f, 0f, 0f) }
+        return
+    }
+    val x = glow.centre[0] * width
+    val y = glow.centre[1] * height
+    val farthest = hypot(maxOf(x, width - x), maxOf(y, height - y))
+    put(glow.colour[0], glow.colour[1], glow.colour[2], 1f)
+    put(x, y, 1f / (glow.reach * farthest), 0f)
 }
 
 private fun Uniforms.gridBlock(camera: Camera, grid: Grid, map: SpotMap): Int {
