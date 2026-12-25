@@ -4,6 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -27,9 +28,11 @@ class FrameReaderTest {
         val picture = Picture(64, 64)
         picture.target { target ->
             assertFalse(reader.takeReady(target))
+            assertEquals(Duration.ZERO, reader.copyTime, "nothing was copied yet")
             reader.renderPipelined(flatFrame(), draws, Overlays(), target)
             val start = TimeSource.Monotonic.markNow()
             while (!reader.takeReady(target)) check(start.elapsedNow() < 30.seconds) { "The frame never came" }
+            assertTrue(reader.copyTime > Duration.ZERO)
             assertFalse(reader.takeReady(target))
         }
         assertEquals(0, picture.differenceTo(reader.picture(flatFrame(), draws)))

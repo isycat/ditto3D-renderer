@@ -1,5 +1,8 @@
 package com.isycat.ditto3d.renderer
 
+import kotlin.time.Duration
+import kotlin.time.measureTime
+
 /**
  * Draws pictures and copies them into the app's memory, as rows from the top of blue, green, red and alpha bytes
  * without gaps between them.
@@ -16,6 +19,10 @@ public class FrameReader(private val renderer: Renderer) : AutoCloseable {
     public var waits: Long = 0
         private set
 
+    /** How long the CPU took to copy the last delivered picture into its target. Leaves out the GPU's own copy before that. */
+    public var copyTime: Duration = Duration.ZERO
+        private set
+
     /** Draws a frame and waits until it is in [target]. */
     public fun render(frame: Frame, draws: List<MeshDraw>, overlays: Overlays, target: PixelTarget) {
         prepare(frame, target)
@@ -23,7 +30,7 @@ public class FrameReader(private val renderer: Renderer) : AutoCloseable {
         val copy = copies[0]
         submit(frame, draws, overlays, copy)
         copy.await(gpu)
-        copy.moveTo(target)
+        copy.deliverTo(target)
     }
 
     /**
@@ -37,7 +44,7 @@ public class FrameReader(private val renderer: Renderer) : AutoCloseable {
         val free = copies.firstOrNull { it.isIdle } ?: copies.minBy { it.frame }.also {
             waits++
             it.await(gpu)
-            if (delivered) it.discard(gpu) else it.moveTo(target)
+            if (delivered) it.discard(gpu) else it.deliverTo(target)
             delivered = true
         }
         submit(frame, draws, overlays, free)
@@ -58,7 +65,7 @@ public class FrameReader(private val renderer: Renderer) : AutoCloseable {
     public fun flush(target: PixelTarget): Boolean {
         val newest = copies.filterNot { it.isIdle }.maxByOrNull { it.frame } ?: return false
         newest.await(gpu)
-        newest.moveTo(target)
+        newest.deliverTo(target)
         copies.forEach { it.discard(gpu) }
         return true
     }
@@ -82,9 +89,13 @@ public class FrameReader(private val renderer: Renderer) : AutoCloseable {
 
     private fun moveNewest(target: PixelTarget): Boolean {
         val newest = copies.filter { it.isReady }.maxByOrNull { it.frame } ?: return false
-        newest.moveTo(target)
+        newest.deliverTo(target)
         copies.forEach { if (it.isReady) it.discard(gpu) }
         return true
+    }
+
+    private fun PictureCopy.deliverTo(target: PixelTarget) {
+        copyTime = measureTime { moveTo(target) }
     }
 
     private fun closePicture() {
