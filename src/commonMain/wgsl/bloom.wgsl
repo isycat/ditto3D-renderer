@@ -38,11 +38,24 @@ fn fs_blur(in: QuadVsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(acc, 1.0);
 }
 
+// The light of the glowing area itself, without its rim of one texel. The texels are larger than the pixels of the picture, so
+// near a rim, and all along a thin line, they also cover pixels that don't glow.
+fn glow_within(uv: vec2<f32>) -> vec3<f32> {
+    let texel = 1.0 / vec2<f32>(textureDimensions(u_glow_tex));
+    var least = textureSampleLevel(u_glow_tex, u_blur_sampler, uv, 0.0).rgb;
+    for (var i = 0; i < 4; i++) {
+        let side = f32((i & 1) * 2 - 1);
+        let offset = select(vec2<f32>(0.0, side), vec2<f32>(side, 0.0), i < 2) * texel;
+        least = min(least, textureSampleLevel(u_glow_tex, u_blur_sampler, uv + offset, 0.0).rgb);
+    }
+    return least;
+}
+
 @fragment
 fn fs_comp(in: QuadVsOut) -> @location(0) vec4<f32> {
     // Only the halo around a glowing area. The area itself already shows the light its material emits.
     let blurred = textureSampleLevel(u_blur_tex, u_blur_sampler, in.uv, 0.0).rgb;
-    let glow = textureSampleLevel(u_glow_tex, u_blur_sampler, in.uv, 0.0).rgb;
+    let glow = glow_within(in.uv);
     let hdr = max(blurred - glow, vec3<f32>(0.0)) * u_blur.step_intensity.z;
     let c = hdr / (vec3<f32>(1.0) + hdr);
     let lo = c * 12.92;

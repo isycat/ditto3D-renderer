@@ -36,6 +36,24 @@ class GlowTest {
         }
     }
 
+    /** The glow is drawn smaller than the picture. A line that is thinner than one of its texels must not leave dark spots. */
+    @Test
+    fun theGlowLiesAllAlongAThinLine() = withRenderer { renderer ->
+        intArrayOf(-1).view { renderer.setTexture(1, 1, 1, it, colour = false) }
+        val line = square(size = 0.8f).apply {
+            // Two pixels wide, in the middle of a texel of the glow.
+            set(0, 0.035f, -0.8f, 0f)
+            set(1, 0.085f, -0.8f, 0f)
+            set(2, 0.085f, 0.8f, 0f)
+            set(3, 0.035f, 0.8f, 0f)
+        }
+        line.data { renderer.setMesh(1, it) }
+        FrameReader(renderer).use { reader ->
+            val picture = reader.picture(flatFrame(bloom = true), listOf(MeshDraw(1, listOf(Material(emission = 1)))))
+            for (x in listOf(32, 35)) assertTrue(picture.pixel(x, 32)[0] > 8, "no glow at $x: ${picture.pixel(x, 32)[0]}")
+        }
+    }
+
     private companion object {
         const val DIM_RED = 0xFF400000.toInt()
     }
