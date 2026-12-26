@@ -118,4 +118,6 @@ public data class Material(
     /** How many UDIM tiles the textures hold side by side. */
     val columns: Int = 1,
     val rows: Int = 1,
+    /** Whether the alpha of [emission] tells how bright it is: its colour as it is at 1, up to 16 times that at 0. */
+    val emissionStrength: Boolean = false,
 )

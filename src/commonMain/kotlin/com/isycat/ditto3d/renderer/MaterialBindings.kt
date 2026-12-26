@@ -47,7 +47,7 @@ internal class MaterialBindings(
             ),
             baseColour = baseColour.colourFlag(),
             surfaceFlag = if (surface != null) 1 else 0,
-            emissionFlag = emission.colourFlag(),
+            emissionFlag = emission.colourFlag().let { if (it != 0 && material.emissionStrength) it + STRENGTH_FLAG else it },
             normal = if (normal != null) 1 else 0,
             lobes = if (lobes != null) 1 else 0,
             columns = material.columns.coerceAtLeast(1),
@@ -66,6 +66,7 @@ internal class MaterialBindings(
 
     private companion object {
         const val ANISOTROPY = 4
+        const val STRENGTH_FLAG = 4
     }
 }
 

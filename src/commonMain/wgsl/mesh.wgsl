@@ -8,7 +8,8 @@ struct MeshUniforms {
     camera_up_solo: vec4<f32>,
     // xyz = camera_pos, w = opacity
     camera_pos_opacity: vec4<f32>,
-    // x = has_base_color, y = has_aorm, z = has_emissive, w = has_normal; x and z are 2 when sampling gives linear light
+    // x = has_base_color, y = has_aorm, z = has_emissive, w = has_normal; x and z are 2 when sampling gives linear light.
+    // z has 4 added when the alpha of the emissive texture tells how bright it is
     tex_flags: vec4<i32>,
     // x = udim_cols, y = udim_rows, z = has_openpbr_lobes, w = disp_scale_fixed (world_units * 10000)
     udim_grid: vec4<i32>,
@@ -128,16 +129,24 @@ fn vs_emission(in: VsIn) -> EmissionVsOut {
     return out;
 }
 
+const STRONGEST_EMISSION: f32 = 16.0;
+
+// How many times its colour the glow is, from 1 at full alpha to the strongest at none.
+fn emission_strength(alpha: f32) -> f32 {
+    return select(1.0, mix(STRONGEST_EMISSION, 1.0, alpha), u_mesh.tex_flags.z >= 4);
+}
+
 @fragment
 fn fs_emission(in: EmissionVsOut) -> @location(0) vec4<f32> {
-    let c = textureSampleLevel(u_emissive_tex, u_sampler, resolve_sample_uv(in.uv), 0.0).rgb;
+    let texel = textureSampleLevel(u_emissive_tex, u_sampler, resolve_sample_uv(in.uv), 0.0);
+    let c = texel.rgb;
     if (u_mesh.tex_flags.z == 0) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
     let lo = c / 12.92;
     let hi = pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
     let decoded = mix(lo, hi, step(vec3<f32>(0.04045), c));
-    return vec4<f32>(select(decoded, c, u_mesh.tex_flags.z == 2), 1.0);
+    return vec4<f32>(select(decoded, c, (u_mesh.tex_flags.z & 3) == 2) * emission_strength(texel.a), 1.0);
 }
 
 const STUDIO_SOFT1_DIR: vec3<f32> = vec3<f32>(0.5517, 0.7222, 0.4213);
@@ -557,7 +566,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     }
     if (u_mesh.tex_flags.z != 0) {
         emissive = emissive_sample.rgb;
-        if (u_mesh.tex_flags.z == 2) { emissive = linear_to_srgb(emissive); }
+        if ((u_mesh.tex_flags.z & 3) == 2) { emissive = linear_to_srgb(emissive); }
     }
     if (u_mesh.tex_flags.w != 0) {
         let map_n = normal_sample.rgb * 2.0 - vec3<f32>(1.0);
@@ -594,7 +603,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     let cam_right = u_mesh.camera_right_shading.xyz;
     let cam_up = u_mesh.camera_up_solo.xyz;
     let base_lin = srgb_to_linear(base);
-    let em_lin = srgb_to_linear(emissive);
+    let em_lin = srgb_to_linear(emissive) * emission_strength(emissive_sample.a);
     let opacity = u_mesh.camera_pos_opacity.w;
 
     if (shading == 1) {
