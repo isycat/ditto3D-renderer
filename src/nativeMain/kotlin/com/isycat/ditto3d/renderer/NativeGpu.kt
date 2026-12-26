@@ -216,7 +216,7 @@ internal class NativeGpu(
         descriptor.primitive.topology =
             if (spec.lines) WGPUPrimitiveTopology_LineList else WGPUPrimitiveTopology_TriangleList
         descriptor.primitive.frontFace = WGPUFrontFace_CCW
-        descriptor.primitive.cullMode = WGPUCullMode_None
+        descriptor.primitive.cullMode = if (spec.hidesBacks) WGPUCullMode_Back else WGPUCullMode_None
         spec.depth?.let { descriptor.depthStencil = depthState(it) }
         descriptor.multisample.count = spec.samples.convert()
         descriptor.multisample.mask = UInt.MAX_VALUE

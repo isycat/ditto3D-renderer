@@ -1,5 +1,10 @@
 package com.isycat.ditto3d.renderer
 
+/** A pipeline for meshes, in one form that draws both sides of a surface and one that leaves out the backs. */
+internal class Sided(val both: GpuPipeline, val front: GpuPipeline = both) {
+    constructor(make: (hidesBacks: Boolean) -> GpuPipeline) : this(make(false), make(true))
+}
+
 internal class Pipelines(private val gpu: Gpu) {
     private val samples = gpu.samples
 
@@ -34,8 +39,10 @@ internal class Pipelines(private val gpu: Gpu) {
     )
 
     /** Pushed back a little, so that edges and points on the surface stay in front of it. */
-    val mesh = mesh("mesh", GpuDepth(writes = true, bias = 2, slopeBias = 2f))
-    val xray = mesh("mesh xray", GpuDepth())
+    val mesh = Sided { hidesBacks -> mesh("mesh", GpuDepth(writes = true, bias = 2, slopeBias = 2f), hidesBacks) }
+
+    /** Shows what lies behind a surface, so it leaves no side out. */
+    val xray = Sided(mesh("mesh xray", GpuDepth()))
     val grid = gpu.pipeline(
         GpuPipelineSpec(
             "grid",
@@ -48,17 +55,20 @@ internal class Pipelines(private val gpu: Gpu) {
             samples = samples,
         ),
     )
-    val outlineMask = gpu.pipeline(
-        GpuPipelineSpec(
-            "outline mask",
-            meshLayout,
-            meshShader,
-            "vs_outline_mask",
-            "fs_outline_mask",
-            VertexLayout.MESH,
-            colour = GpuFormat.R8,
-        ),
-    )
+    val outlineMask = Sided { hidesBacks ->
+        gpu.pipeline(
+            GpuPipelineSpec(
+                "outline mask",
+                meshLayout,
+                meshShader,
+                "vs_outline_mask",
+                "fs_outline_mask",
+                VertexLayout.MESH,
+                hidesBacks = hidesBacks,
+                colour = GpuFormat.R8,
+            ),
+        )
+    }
     val outline = gpu.pipeline(
         GpuPipelineSpec(
             "outline",
@@ -77,18 +87,21 @@ internal class Pipelines(private val gpu: Gpu) {
     val points = overlay("points", "vs_point", "fs_point", VertexLayout.POINT)
     val topLines = overlay("top lines", "vs_line", "fs_line", VertexLayout.LINE, lines = true, onTop = true)
     val topPoints = overlay("top points", "vs_point", "fs_point", VertexLayout.POINT, onTop = true)
-    val emission = gpu.pipeline(
-        GpuPipelineSpec(
-            "emission",
-            meshLayout,
-            meshShader,
-            "vs_emission",
-            "fs_emission",
-            VertexLayout.MESH,
-            colour = GpuFormat.RGBA16F,
-            depth = GpuDepth(writes = true),
-        ),
-    )
+    val emission = Sided { hidesBacks ->
+        gpu.pipeline(
+            GpuPipelineSpec(
+                "emission",
+                meshLayout,
+                meshShader,
+                "vs_emission",
+                "fs_emission",
+                VertexLayout.MESH,
+                hidesBacks = hidesBacks,
+                colour = GpuFormat.RGBA16F,
+                depth = GpuDepth(writes = true),
+            ),
+        )
+    }
     val blur = gpu.pipeline(
         GpuPipelineSpec("blur", blurLayout, bloomShader, "vs_quad", "fs_blur", colour = GpuFormat.RGBA16F),
     )
@@ -109,7 +122,7 @@ internal class Pipelines(private val gpu: Gpu) {
     /** Draws a smaller level of a texture. Apps use only some of the formats, so each is made when it is needed. */
     fun mips(format: GpuFormat): GpuPipeline = mips.getOrPut(format) { mip(format) }
 
-    private fun mesh(label: String, depth: GpuDepth) = gpu.pipeline(
+    private fun mesh(label: String, depth: GpuDepth, hidesBacks: Boolean = false) = gpu.pipeline(
         GpuPipelineSpec(
             label,
             meshLayout,
@@ -117,6 +130,7 @@ internal class Pipelines(private val gpu: Gpu) {
             "vs_main",
             "fs_main",
             VertexLayout.MESH,
+            hidesBacks = hidesBacks,
             blend = GpuBlend.ALPHA,
             depth = depth,
             samples = samples,

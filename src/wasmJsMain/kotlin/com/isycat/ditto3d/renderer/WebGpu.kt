@@ -133,6 +133,7 @@ internal class WebGpu(val device: JsDevice, override val name: String, override 
                 GpuBlend.ADD -> colourTarget(spec.colour.js, "one", "one")
             },
             topology = if (spec.lines) "line-list" else "triangle-list",
+            cullMode = if (spec.hidesBacks) "back" else "none",
             depthStencil = spec.depth?.let {
                 depthState(GpuFormat.DEPTH24.js, it.writes, if (it.tests) "less-equal" else "always", it.bias, it.slopeBias)
             },

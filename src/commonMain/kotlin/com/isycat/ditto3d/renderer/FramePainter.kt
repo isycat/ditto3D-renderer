@@ -67,8 +67,7 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
         encoder.pass(spec) {
             cover(pipelines.backdrop, setup.fixed.backdrop, blocks.backdrop)
             if (frame.shading != Shading.WIREFRAME) {
-                pipeline(if (frame.shading == Shading.XRAY) pipelines.xray else pipelines.mesh)
-                drawBatches()
+                drawBatches(if (frame.shading == Shading.XRAY) pipelines.xray else pipelines.mesh)
             }
             if (frame.grid != null) cover(pipelines.grid, setup.fixed.grid, blocks.grid)
             if (setup.glows) cover(pipelines.bloom, setup.sized.bloom, blocks.bloom)
@@ -102,13 +101,15 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
     private fun gather(frame: Frame, draw: MeshDraw) {
         val mesh = meshes[draw.mesh] ?: return
         for (run in mesh.runs) {
-            val material = materials[draw.materials.getOrNull(run.material) ?: draw.materials.firstOrNull() ?: NO_MATERIAL]
+            val looks = draw.materials.getOrNull(run.material) ?: draw.materials.firstOrNull() ?: NO_MATERIAL
+            val material = materials[looks]
             val batch = batches.add()
             batch.meshId = draw.mesh
             batch.mesh = mesh
             batch.material = material
             batch.firstIndex = run.firstIndex
             batch.indexCount = run.indexCount
+            batch.hidesBacks = looks.hidesBacks
             batch.uniforms = uniforms.meshBlock(frame, material, draw.opacity)
             batch.selected = draw.selected
         }
@@ -129,6 +130,7 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
                     key.add(it.meshId)
                     key.add(it.firstIndex.toLong())
                     key.add(it.indexCount.toLong())
+                    key.add(if (it.hidesBacks) 1 else 0)
                 }
             }
             if (key == outlineMaskKey) return false
@@ -141,8 +143,7 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
     private fun drawOutlineMask(encoder: GpuEncoder, targets: Targets) {
         outlineMasksDrawn++
         encoder.pass(GpuPassSpec("outline mask", targets.outlineMask.view, clear = NOTHING)) {
-            pipeline(pipelines.outlineMask)
-            drawBatches(selectedOnly = true)
+            drawBatches(pipelines.outlineMask, selectedOnly = true)
         }
     }
 
@@ -151,8 +152,7 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
         val sized = setup.sized
         val blocks = setup.blocks
         encoder.pass(GpuPassSpec("emitted", targets.emitted.view, clear = NOTHING, depth = targets.glowDepth.view)) {
-            pipeline(pipelines.emission)
-            drawBatches()
+            drawBatches(pipelines.emission)
         }
         for (source in listOf(sized.emitted, sized.glow)) {
             encoder.pass(GpuPassSpec("blur across", targets.blurredAcross.view, clear = NOTHING)) {
@@ -171,10 +171,16 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
         draw(3)
     }
 
-    private fun GpuPass.drawBatches(selectedOnly: Boolean = false) {
+    private fun GpuPass.drawBatches(pipelines: Sided, selectedOnly: Boolean = false) {
         var bound: MeshEntry? = null
+        var set: GpuPipeline? = null
         batches.forEach {
             if (it.selected || !selectedOnly) {
+                val wanted = if (it.hidesBacks) pipelines.front else pipelines.both
+                if (wanted !== set) {
+                    set = wanted
+                    pipeline(wanted)
+                }
                 bindings(it.material.bindings, it.uniforms)
                 if (it.mesh !== bound) {
                     bound = it.mesh

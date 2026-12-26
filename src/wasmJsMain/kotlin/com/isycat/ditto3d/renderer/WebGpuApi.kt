@@ -215,6 +215,7 @@ internal fun createPipeline(
     fragmentEntry: String,
     target: JsAny,
     topology: String,
+    cullMode: String,
     depthStencil: JsAny?,
     samples: Int,
 ): JsAny = js(
@@ -222,7 +223,7 @@ internal fun createPipeline(
             label, layout,
             vertex: { module, entryPoint: vertexEntry, buffers: vertexBuffers },
             fragment: { module, entryPoint: fragmentEntry, targets: [target] },
-            primitive: { topology },
+            primitive: { topology, cullMode },
             depthStencil: depthStencil ?? undefined,
             multisample: { count: samples },
         })""",

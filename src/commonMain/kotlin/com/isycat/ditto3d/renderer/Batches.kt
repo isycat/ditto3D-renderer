@@ -7,6 +7,7 @@ internal class Batch {
     lateinit var material: BoundMaterial
     var firstIndex = 0
     var indexCount = 0
+    var hidesBacks = false
 
     /** Where its uniforms start for the main pass, and for the pass that draws what glows. */
     var uniforms = 0

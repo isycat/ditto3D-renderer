@@ -120,4 +120,6 @@ public data class Material(
     val rows: Int = 1,
     /** Whether the alpha of [emission] tells how bright it is: its colour as it is at 1, up to 16 times that at 0. */
     val emissionStrength: Boolean = false,
+    /** Whether faces are left out where they are seen from behind. [Shading.XRAY] still shows them. */
+    val hidesBacks: Boolean = false,
 )

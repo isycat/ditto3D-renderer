@@ -220,7 +220,8 @@ internal class JvmGpu(
         descriptor[WGPURenderPipelineDescriptor_primitive + WGPUPrimitiveState_topology] =
             if (spec.lines) WGPUPrimitiveTopology_LineList else WGPUPrimitiveTopology_TriangleList
         descriptor[WGPURenderPipelineDescriptor_primitive + WGPUPrimitiveState_frontFace] = WGPUFrontFace_CCW
-        descriptor[WGPURenderPipelineDescriptor_primitive + WGPUPrimitiveState_cullMode] = WGPUCullMode_None
+        descriptor[WGPURenderPipelineDescriptor_primitive + WGPUPrimitiveState_cullMode] =
+            if (spec.hidesBacks) WGPUCullMode_Back else WGPUCullMode_None
         spec.depth?.let { descriptor[WGPURenderPipelineDescriptor_depthStencil] = depthState(it) }
         descriptor[WGPURenderPipelineDescriptor_multisample + WGPUMultisampleState_count] = spec.samples
         descriptor[WGPURenderPipelineDescriptor_multisample + WGPUMultisampleState_mask] = ALL_SAMPLES

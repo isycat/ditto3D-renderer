@@ -137,6 +137,8 @@ internal class GpuPipelineSpec(
     val fragmentEntry: String,
     val vertices: VertexLayout? = null,
     val lines: Boolean = false,
+    /** Whether triangles are left out whose corners go clockwise as they are seen. */
+    val hidesBacks: Boolean = false,
     val colour: GpuFormat = GpuFormat.BGRA8,
     val blend: GpuBlend = GpuBlend.NONE,
     val depth: GpuDepth? = null,
