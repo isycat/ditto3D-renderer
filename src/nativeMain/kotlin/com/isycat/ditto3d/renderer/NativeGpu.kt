@@ -274,10 +274,10 @@ internal class NativeGpu(
     private fun MemScope.blend(blend: GpuBlend): CPointer<WGPUBlendState>? {
         if (blend == GpuBlend.NONE) return null
         val state = alloc<WGPUBlendState>()
-        val add = blend == GpuBlend.ADD
+        val screen = blend == GpuBlend.SCREEN
         state.color.operation = WGPUBlendOperation_Add
-        state.color.srcFactor = if (add) WGPUBlendFactor_One else WGPUBlendFactor_SrcAlpha
-        state.color.dstFactor = if (add) WGPUBlendFactor_One else WGPUBlendFactor_OneMinusSrcAlpha
+        state.color.srcFactor = if (screen) WGPUBlendFactor_One else WGPUBlendFactor_SrcAlpha
+        state.color.dstFactor = if (screen) WGPUBlendFactor_OneMinusSrc else WGPUBlendFactor_OneMinusSrcAlpha
         state.alpha.operation = WGPUBlendOperation_Add
         state.alpha.srcFactor = WGPUBlendFactor_One
         state.alpha.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha

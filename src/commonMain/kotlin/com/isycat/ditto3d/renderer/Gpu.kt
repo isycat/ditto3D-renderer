@@ -119,7 +119,13 @@ internal sealed interface GpuSlot {
     class Texture(val inVertexStage: Boolean = false) : GpuSlot
 }
 
-internal enum class GpuBlend { NONE, ALPHA, ADD }
+internal enum class GpuBlend {
+    NONE,
+    ALPHA,
+
+    /** Adds light to what is there, and less of it where that is already bright. */
+    SCREEN,
+}
 
 internal data class GpuDepth(
     val writes: Boolean = false,

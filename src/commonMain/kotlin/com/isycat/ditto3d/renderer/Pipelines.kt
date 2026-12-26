@@ -112,7 +112,7 @@ internal class Pipelines(private val gpu: Gpu) {
             bloomShader,
             "vs_quad",
             "fs_comp",
-            blend = GpuBlend.ADD,
+            blend = GpuBlend.SCREEN,
             depth = UNTESTED,
             samples = samples,
         ),

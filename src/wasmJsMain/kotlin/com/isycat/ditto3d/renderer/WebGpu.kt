@@ -130,7 +130,7 @@ internal class WebGpu(val device: JsDevice, override val name: String, override 
             target = when (spec.blend) {
                 GpuBlend.NONE -> colourTarget(spec.colour.js)
                 GpuBlend.ALPHA -> colourTarget(spec.colour.js, "src-alpha", "one-minus-src-alpha")
-                GpuBlend.ADD -> colourTarget(spec.colour.js, "one", "one")
+                GpuBlend.SCREEN -> colourTarget(spec.colour.js, "one", "one-minus-src")
             },
             topology = if (spec.lines) "line-list" else "triangle-list",
             cullMode = if (spec.hidesBacks) "back" else "none",

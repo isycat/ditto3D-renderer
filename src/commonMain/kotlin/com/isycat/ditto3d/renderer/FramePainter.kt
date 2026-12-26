@@ -270,7 +270,9 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
 
     private companion object {
         const val FIXED_BLOCKS = 8
-        const val GLOW_INTENSITY = 1.56f
+
+        /** The part of the light a surface emits that a lens spreads around it. More of it lies over dark surfaces like fog. */
+        const val GLOW_INTENSITY = 0.06f
 
         /** How far overlays are drawn in front of the surface they lie on, as a part of the depth range. */
         const val OVERLAY_BIAS = 0.000045f

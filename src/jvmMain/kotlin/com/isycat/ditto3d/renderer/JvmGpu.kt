@@ -280,10 +280,11 @@ internal class JvmGpu(
     private fun Arena.blend(blend: GpuBlend): MemorySegment {
         if (blend == GpuBlend.NONE) return MemorySegment.NULL
         val state = struct(WGPUBlendState_SIZE)
-        val add = blend == GpuBlend.ADD
+        val screen = blend == GpuBlend.SCREEN
         state[WGPUBlendState_color + WGPUBlendComponent_operation] = WGPUBlendOperation_Add
-        state[WGPUBlendState_color + WGPUBlendComponent_srcFactor] = if (add) WGPUBlendFactor_One else WGPUBlendFactor_SrcAlpha
-        state[WGPUBlendState_color + WGPUBlendComponent_dstFactor] = if (add) WGPUBlendFactor_One else WGPUBlendFactor_OneMinusSrcAlpha
+        state[WGPUBlendState_color + WGPUBlendComponent_srcFactor] = if (screen) WGPUBlendFactor_One else WGPUBlendFactor_SrcAlpha
+        state[WGPUBlendState_color + WGPUBlendComponent_dstFactor] =
+            if (screen) WGPUBlendFactor_OneMinusSrc else WGPUBlendFactor_OneMinusSrcAlpha
         state[WGPUBlendState_alpha + WGPUBlendComponent_operation] = WGPUBlendOperation_Add
         state[WGPUBlendState_alpha + WGPUBlendComponent_srcFactor] = WGPUBlendFactor_One
         state[WGPUBlendState_alpha + WGPUBlendComponent_dstFactor] = WGPUBlendFactor_OneMinusSrcAlpha
