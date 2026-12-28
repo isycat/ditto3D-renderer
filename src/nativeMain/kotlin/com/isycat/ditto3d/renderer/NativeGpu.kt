@@ -291,11 +291,6 @@ internal class NativeGpu(
         state.alpha.srcFactor = WGPUBlendFactor_One
         state.alpha.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha
         when (blend) {
-            GpuBlend.SCREEN -> {
-                state.color.srcFactor = WGPUBlendFactor_One
-                state.color.dstFactor = WGPUBlendFactor_OneMinusSrc
-            }
-
             GpuBlend.BEHIND -> for (part in listOf(state.color, state.alpha)) {
                 part.srcFactor = WGPUBlendFactor_OneMinusDstAlpha
                 part.dstFactor = WGPUBlendFactor_One

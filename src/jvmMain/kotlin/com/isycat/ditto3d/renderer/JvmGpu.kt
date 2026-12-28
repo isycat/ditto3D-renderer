@@ -298,7 +298,6 @@ internal class JvmGpu(
         if (blend == GpuBlend.NONE) return MemorySegment.NULL
         val state = struct(WGPUBlendState_SIZE)
         val (source, target) = when (blend) {
-            GpuBlend.SCREEN -> WGPUBlendFactor_One to WGPUBlendFactor_OneMinusSrc
             GpuBlend.BEHIND -> WGPUBlendFactor_OneMinusDstAlpha to WGPUBlendFactor_One
             else -> WGPUBlendFactor_SrcAlpha to WGPUBlendFactor_OneMinusSrcAlpha
         }

@@ -1,5 +1,6 @@
 package com.isycat.ditto3d.renderer
 
+import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -69,7 +70,55 @@ class GlowTest {
         FrameReader(renderer).use { reader ->
             val draws = listOf(MeshDraw(1, listOf(Material(baseColour = 2))), MeshDraw(2, listOf(Material(emission = 1))))
             val (plain, glowing) = listOf(false, true).map { reader.picture(flatFrame(bloom = it), draws).pixel(42, 32)[0] }
-            assertTrue(glowing in plain + 1..plain + 24, "$plain without glow, $glowing with it")
+            // The light spreads far, so the bark is brighter than it was painted, but it must not turn grey or white.
+            assertTrue(glowing in plain + 10..plain + 80, "$plain without glow, $glowing with it")
+        }
+    }
+
+    /** Where all of the picture glows the same, blurring changes nothing, so the glow adds its whole strength everywhere. */
+    @Test
+    fun theGlowAddsItsWholeStrengthToTheLight() = withRenderer { renderer ->
+        intArrayOf(DIM_RED).view { renderer.setTexture(1, 1, 1, it, colour = false) }
+        square().data { renderer.setMesh(1, it) }
+        FrameReader(renderer).use { reader ->
+            val draws = listOf(MeshDraw(1, listOf(Material(emission = 1))))
+            val pictures = listOf(false, true).map { reader.picture(flatFrame(bloom = it), draws) }
+            val (plain, glowing) = pictures.map { light(it.pixel(32, 32)[0]) }
+            val emitted = light(0x40)
+            // Red of 0x40 counts four times, and the six sizes together add 2 / 6 of the sum of their tints.
+            val wanted = emitted * 4 * 2 / 6 * (0.3465 + 0.138 + 0.1176 + 0.066 + 0.066 + 0.061)
+            assertTrue(abs(glowing - plain - wanted) < 0.006, "added ${glowing - plain}, not $wanted")
+        }
+    }
+
+    @Test
+    fun aStrongGlowReachesAcrossThePicture() = withRenderer { renderer ->
+        intArrayOf(-1 and 0xFFFFFF).view { renderer.setTexture(1, 1, 1, it, colour = false) }
+        square(size = 0.1f).data { renderer.setMesh(1, it) }
+        FrameReader(renderer).use { reader ->
+            val material = Material(emission = 1, emissionStrength = true)
+            val picture = reader.picture(flatFrame(width = 256, height = 256, bloom = true), listOf(MeshDraw(1, listOf(material))))
+            val row = listOf(150, 170, 200, 250).map { picture.pixel(it, 128)[0] }
+            assertTrue(row.zipWithNext().all { (near, far) -> near > far }, "not fading: $row")
+            assertTrue(row.last() > 8, "nothing at the edge: $row")
+        }
+    }
+
+    /** A surface that hides little of what is behind it gives off little of its light, and leaves the light behind it. */
+    @Test
+    fun aTransparentSurfaceSpreadsOnlyItsShareOfLight() = withRenderer { renderer ->
+        intArrayOf(-1).view { renderer.setTexture(1, 1, 1, it, colour = false) }
+        intArrayOf(0x20FFFFFF).view { renderer.setTexture(2, 1, 1, it, colour = true) }
+        square(size = 0.25f).data { renderer.setMesh(1, it) }
+        square(size = 0.25f, z = 0.5f).data { renderer.setMesh(2, it) }
+        FrameReader(renderer).use { reader ->
+            fun beside(vararg draws: MeshDraw) = reader.picture(flatFrame(bloom = true), draws.toList()).pixel(44, 32)[0]
+            val glowing = MeshDraw(1, listOf(Material(emission = 1)))
+            val veil = MeshDraw(2, listOf(Material(baseColour = 2)))
+            val thin = MeshDraw(2, listOf(Material(baseColour = 2, emission = 1)))
+            val whole = beside(glowing)
+            assertTrue(beside(thin) in 1 until whole - 20, "thin ${beside(thin)}, whole $whole")
+            assertTrue(beside(glowing, veil) in whole - 20 until whole, "behind a veil ${beside(glowing, veil)}, without it $whole")
         }
     }
 

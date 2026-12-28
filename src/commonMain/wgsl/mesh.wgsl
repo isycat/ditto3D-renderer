@@ -137,17 +137,31 @@ fn emission_strength(alpha: f32) -> f32 {
     return select(1.0, mix(STRONGEST_EMISSION, 1.0, alpha), u_mesh.tex_flags.z >= 4);
 }
 
+// How bright a glow is for the lens that spreads it. A game sets its exposure by the scene, and there strong glows are hundreds
+// of times brighter than white; the view's exposure is fixed and its strongest glow is 16. So the light grows with its own
+// strength: 16 counts as 256. A faint glow counts four times, or one would not see that it glows.
+fn spread_light(light: vec3<f32>) -> vec3<f32> {
+    return light * max(max(light.r, max(light.g, light.b)), 4.0);
+}
+
 @fragment
 fn fs_emission(in: EmissionVsOut) -> @location(0) vec4<f32> {
-    let texel = textureSampleLevel(u_emissive_tex, u_sampler, resolve_sample_uv(in.uv), 0.0);
-    let c = texel.rgb;
+    let uv = resolve_sample_uv(in.uv);
+    let tiles = vec2<f32>(max(u_mesh.udim_grid.xy, vec2<i32>(1)));
+    let grad_x = dpdx(in.uv) / tiles;
+    let grad_y = dpdy(in.uv) / tiles;
+    let texel = textureSampleGrad(u_emissive_tex, u_sampler, uv, grad_x, grad_y);
+    // A surface that lets light through gives off as much less.
+    let base_alpha = textureSampleGrad(u_base_tex, u_sampler, uv, grad_x, grad_y).a;
+    let alpha = select(1.0, base_alpha, u_mesh.tex_flags.x != 0) * u_mesh.camera_pos_opacity.w;
     if (u_mesh.tex_flags.z == 0) {
-        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        return vec4<f32>(0.0, 0.0, 0.0, alpha);
     }
+    let c = texel.rgb;
     let lo = c / 12.92;
     let hi = pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
     let decoded = mix(lo, hi, step(vec3<f32>(0.04045), c));
-    return vec4<f32>(select(decoded, c, (u_mesh.tex_flags.z & 3) == 2) * emission_strength(texel.a), 1.0);
+    return vec4<f32>(spread_light(select(decoded, c, (u_mesh.tex_flags.z & 3) == 2) * emission_strength(texel.a)), alpha);
 }
 
 const STUDIO_SOFT1_DIR: vec3<f32> = vec3<f32>(0.5517, 0.7222, 0.4213);

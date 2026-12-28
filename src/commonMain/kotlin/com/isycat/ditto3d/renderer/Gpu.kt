@@ -127,9 +127,6 @@ internal enum class GpuBlend {
     NONE,
     ALPHA,
 
-    /** Adds light to what is there, and less of it where that is already bright. */
-    SCREEN,
-
     /** Goes behind what is there. Both are light that is already dimmed by its alpha. */
     BEHIND,
 }

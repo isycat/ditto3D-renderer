@@ -39,7 +39,7 @@ internal fun mix(behind: List<Int>, front: List<Int>, alpha: Double): List<Int> 
     ((if (light <= 0.0031308) light * 12.92 else 1.055 * light.pow(1 / 2.4) - 0.055) * 255 + 0.5).toInt()
 }
 
-private fun light(number: Int): Double = (number / 255.0).let { if (it <= 0.04045) it / 12.92 else ((it + 0.055) / 1.055).pow(2.4) }
+internal fun light(number: Int): Double = (number / 255.0).let { if (it <= 0.04045) it / 12.92 else ((it + 0.055) / 1.055).pow(2.4) }
 
 internal fun assertNear(wanted: List<Int>, actual: List<Int>, message: String) =
     assertTrue((0..2).all { abs(wanted[it] - actual[it]) <= 3 }, "$message: $actual is not $wanted")

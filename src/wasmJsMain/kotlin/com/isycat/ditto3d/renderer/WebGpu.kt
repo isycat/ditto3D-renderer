@@ -135,7 +135,6 @@ internal class WebGpu(val device: JsDevice, override val name: String, override 
                 when (spec.blend) {
                     GpuBlend.NONE -> colourTarget(it.js, spec.writesColour)
                     GpuBlend.ALPHA -> colourTarget(it.js, "src-alpha", "one-minus-src-alpha")
-                    GpuBlend.SCREEN -> colourTarget(it.js, "one", "one-minus-src")
                     GpuBlend.BEHIND -> colourTarget(it.js, "one-minus-dst-alpha", "one", "one-minus-dst-alpha", "one")
                 }
             },

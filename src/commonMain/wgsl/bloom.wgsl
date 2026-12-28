@@ -1,12 +1,20 @@
+// Spreads the light of glowing surfaces, as a lens does. The light is halved in size several times, each size is blurred
+// across and then down, and from the smallest on each is added to the next larger one. So the sum has a bright, narrow
+// middle and wide, faint surroundings.
+
 struct BlurUniforms {
-    // xy = step, z = intensity, w = 0
-    step_intensity: vec4<f32>,
+    // The way to the next texel, the share of the smaller size that is added, and the number of taps on each side.
+    step_smaller_taps: vec4<f32>,
+    // How strong this size is, and the weight of the middle.
+    strength_middle: vec4<f32>,
+    // Two taps in each: how far away in texels, and how heavy.
+    taps: array<vec4<f32>, 8>,
 }
 
 @group(0) @binding(0) var<uniform> u_blur: BlurUniforms;
 @group(0) @binding(1) var u_blur_sampler: sampler;
 @group(0) @binding(2) var u_blur_tex: texture_2d<f32>;
-@group(0) @binding(3) var u_glow_tex: texture_2d<f32>;
+@group(0) @binding(3) var u_smaller_tex: texture_2d<f32>;
 
 struct QuadVsOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -27,39 +35,37 @@ fn vs_quad(@builtin(vertex_index) vid: u32) -> QuadVsOut {
     return out;
 }
 
+fn light_at(uv: vec2<f32>) -> vec3<f32> {
+    return textureSampleLevel(u_blur_tex, u_blur_sampler, uv, 0.0).rgb;
+}
+
+// The mean of 4 by 4 texels, so that small bright spots don't flicker as they move.
+@fragment
+fn fs_halve(in: QuadVsOut) -> @location(0) vec4<f32> {
+    let texel = 1.0 / vec2<f32>(textureDimensions(u_blur_tex));
+    let sum = light_at(in.uv + texel * vec2<f32>(-1.0, -1.0)) + light_at(in.uv + texel * vec2<f32>(1.0, -1.0))
+        + light_at(in.uv + texel * vec2<f32>(-1.0, 1.0)) + light_at(in.uv + texel * vec2<f32>(1.0, 1.0));
+    return vec4<f32>(sum * 0.25, 1.0);
+}
+
+fn blurred(uv: vec2<f32>) -> vec3<f32> {
+    let step_xy = u_blur.step_smaller_taps.xy;
+    var sum = light_at(uv) * u_blur.strength_middle.y;
+    for (var i = 0; i < i32(u_blur.step_smaller_taps.w); i++) {
+        let two = u_blur.taps[i / 2];
+        let tap = select(two.zw, two.xy, i % 2 == 0);
+        sum += (light_at(uv + step_xy * tap.x) + light_at(uv - step_xy * tap.x)) * tap.y;
+    }
+    return sum;
+}
+
 @fragment
 fn fs_blur(in: QuadVsOut) -> @location(0) vec4<f32> {
-    let step_xy = u_blur.step_intensity.xy;
-    var acc = textureSampleLevel(u_blur_tex, u_blur_sampler, in.uv, 0.0).rgb * 0.227027;
-    acc += (textureSampleLevel(u_blur_tex, u_blur_sampler, in.uv + step_xy * 1.384615, 0.0).rgb
-        + textureSampleLevel(u_blur_tex, u_blur_sampler, in.uv - step_xy * 1.384615, 0.0).rgb) * 0.316216;
-    acc += (textureSampleLevel(u_blur_tex, u_blur_sampler, in.uv + step_xy * 3.230769, 0.0).rgb
-        + textureSampleLevel(u_blur_tex, u_blur_sampler, in.uv - step_xy * 3.230769, 0.0).rgb) * 0.070270;
-    return vec4<f32>(acc, 1.0);
-}
-
-// The light of the glowing area itself, without its rim of one texel. The texels are larger than the pixels of the picture, so
-// near a rim, and all along a thin line, they also cover pixels that don't glow.
-fn glow_within(uv: vec2<f32>) -> vec3<f32> {
-    let texel = 1.0 / vec2<f32>(textureDimensions(u_glow_tex));
-    var least = textureSampleLevel(u_glow_tex, u_blur_sampler, uv, 0.0).rgb;
-    for (var i = 0; i < 4; i++) {
-        let side = f32((i & 1) * 2 - 1);
-        let offset = select(vec2<f32>(0.0, side), vec2<f32>(side, 0.0), i < 2) * texel;
-        least = min(least, textureSampleLevel(u_glow_tex, u_blur_sampler, uv + offset, 0.0).rgb);
-    }
-    return least;
+    return vec4<f32>(blurred(in.uv), 1.0);
 }
 
 @fragment
-fn fs_comp(in: QuadVsOut) -> @location(0) vec4<f32> {
-    // Only the halo around a glowing area. The area itself already shows the light its material emits.
-    let blurred = textureSampleLevel(u_blur_tex, u_blur_sampler, in.uv, 0.0).rgb;
-    let glow = glow_within(in.uv);
-    let hdr = max(blurred - glow, vec3<f32>(0.0)) * u_blur.step_intensity.z;
-    let c = hdr / (vec3<f32>(1.0) + hdr);
-    let lo = c * 12.92;
-    let hi = 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055);
-    let srgb = mix(lo, hi, step(vec3<f32>(0.0031308), c));
-    return vec4<f32>(srgb, 1.0);
+fn fs_sum(in: QuadVsOut) -> @location(0) vec4<f32> {
+    let smaller = textureSampleLevel(u_smaller_tex, u_blur_sampler, in.uv, 0.0).rgb * u_blur.step_smaller_taps.z;
+    return vec4<f32>(blurred(in.uv) * u_blur.strength_middle.x + smaller, 1.0);
 }
