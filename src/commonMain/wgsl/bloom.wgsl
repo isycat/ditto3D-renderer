@@ -35,8 +35,11 @@ fn vs_quad(@builtin(vertex_index) vid: u32) -> QuadVsOut {
     return out;
 }
 
+// Outside the picture it is dark, or a glow at its edge would count again for everything beyond.
 fn light_at(uv: vec2<f32>) -> vec3<f32> {
-    return textureSampleLevel(u_blur_tex, u_blur_sampler, uv, 0.0).rgb;
+    let size = vec2<f32>(textureDimensions(u_blur_tex));
+    let inside = clamp(min(uv, vec2<f32>(1.0) - uv) * size + vec2<f32>(0.5), vec2<f32>(0.0), vec2<f32>(1.0));
+    return textureSampleLevel(u_blur_tex, u_blur_sampler, uv, 0.0).rgb * (inside.x * inside.y);
 }
 
 // The mean of 4 by 4 texels, so that small bright spots don't flicker as they move.

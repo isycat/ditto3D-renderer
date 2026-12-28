@@ -75,15 +75,17 @@ class GlowTest {
         }
     }
 
-    /** Where all of the picture glows the same, blurring changes nothing, so the glow adds its whole strength everywhere. */
+    /** Where all of the picture glows the same, blurring changes nothing, so the glow adds its whole strength. */
     @Test
     fun theGlowAddsItsWholeStrengthToTheLight() = withRenderer { renderer ->
         intArrayOf(DIM_RED).view { renderer.setTexture(1, 1, 1, it, colour = false) }
         square().data { renderer.setMesh(1, it) }
         FrameReader(renderer).use { reader ->
             val draws = listOf(MeshDraw(1, listOf(Material(emission = 1))))
-            val pictures = listOf(false, true).map { reader.picture(flatFrame(bloom = it), draws) }
-            val (plain, glowing) = pictures.map { light(it.pixel(32, 32)[0]) }
+            // Large enough that the dark outside the picture hardly counts in its middle.
+            val pictures = listOf(false, true).map { reader.picture(flatFrame(width = 512, height = 512, bloom = it), draws) }
+            val (plain, glowing) = pictures.map { light(it.pixel(256, 256)[0]) }
+            assertTrue(light(pictures[1].pixel(0, 0)[0]) < glowing, "the corner has fewer glowing neighbours than the middle")
             val emitted = light(0x40)
             // Red of 0x40 counts four times, and the six sizes together add 2 / 6 of the sum of their tints.
             val wanted = emitted * 4 * 2 / 6 * (0.3465 + 0.138 + 0.1176 + 0.066 + 0.066 + 0.061)
