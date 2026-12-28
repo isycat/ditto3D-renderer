@@ -18,7 +18,6 @@ struct GridUniforms {
 @group(0) @binding(2) var u_spots: texture_2d<f32>;
 
 const SPOTS_SIZE: f32 = 128.0;
-const SPOTS_LAST_LEVEL: f32 = 4.0;
 
 struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -58,22 +57,10 @@ fn grid_ring_alpha(pos: vec2<f32>, fw: vec2<f32>, step_size: f32, ring_fade: f32
     return max(cov_minor * 0.16 * aa * ring_fade, cov_major * 0.32 * aa * ring_fade);
 }
 
-// The spots lie still on the ground, but none is smaller than fade_radius, which changes with the zoom.
-fn spots_strength(pos: vec2<f32>, fade_radius: f32) -> f32 {
-    let texel = u_grid.spots.z;
-    let uv = (pos - u_grid.spots.xy) / (texel * SPOTS_SIZE);
-    let height = textureSampleLevel(u_spots, u_spots_sampler, uv, 0.0).r;
-
-    // Coarser levels round off where the nearest spot changes, in step with how large the least spots are.
-    let level = clamp(log2(fade_radius * 0.25 / texel), 0.0, SPOTS_LAST_LEVEL);
-    let inset = 0.5 * exp2(level) / SPOTS_SIZE;
-    let held = clamp(uv, vec2<f32>(inset), vec2<f32>(1.0 - inset));
-    let near = textureSampleLevel(u_spots, u_spots_sampler, held, level).g * texel;
-    // Outside of the texels, go on from their edge as if the spot lay towards their middle.
-    let away = (uv - held) * texel * SPOTS_SIZE;
-    let outward = (held - 0.5) / max(length(held - 0.5), 1e-4);
-    let far = sqrt(max(near * near + 2.0 * near * dot(away, outward) + dot(away, away), 0.0));
-    return smoothstep(0.0, 0.5, max(height, 1.0 - far / fade_radius));
+// The spots lie still on the ground and keep their size, wherever the camera is.
+fn spots_strength(pos: vec2<f32>) -> f32 {
+    let uv = (pos - u_grid.spots.xy) / (u_grid.spots.z * SPOTS_SIZE);
+    return smoothstep(0.0, 0.5, textureSampleLevel(u_spots, u_spots_sampler, uv, 0.0).r);
 }
 
 @fragment
@@ -110,7 +97,7 @@ fn fs_main(in: VsOut) -> FsOut {
 
     var strength: f32;
     if (u_grid.spots.w > 0.5) {
-        strength = spots_strength(world_pos.xz, fade_radius);
+        strength = spots_strength(world_pos.xz);
     } else {
         let d_xz = (world_pos.xz - center_xz) / fade_radius;
         strength = 1.0 - dot(d_xz, d_xz);

@@ -52,7 +52,7 @@ public class Glow(
 public class Grid(
     /** The world units between its finest lines. */
     public val step: Float,
-    /** How far it reaches from [centre], fading on the way. With [spots], the least radius of a spot in this frame. */
+    /** How far it reaches from [centre], fading on the way. Not used with [spots], which keep their own size. */
     public val fadeRadius: Float,
     /** Half of what the camera sees at a distance of 1, across and up. */
     public val halfSize: FloatArray,
@@ -67,7 +67,7 @@ public class Grid(
 
 /**
  * Round spots on the ground, the only places where a [Grid] shows. It is whole in the inner half of a spot and fades
- * towards the edge. Spots that lie close to each other become one.
+ * towards the edge. Spots that lie close to each other become one. The camera has no say in how large they are.
  *
  * The renderer works out their picture once and keeps it for as long as the circles stay the same, wherever the camera
  * goes. Give it the same array again to spare it the comparison, and a new one after a change.

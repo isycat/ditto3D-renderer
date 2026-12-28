@@ -14,7 +14,6 @@ class SpotMapTest {
         val map = mapOf(3f, -2f, 8f)
         map.forPlaces { at, x, z ->
             val away = hypot(x - 3f, z + 2f)
-            assertEquals(away, map.distances[at] * map.texel, 1e-3f)
             if (away <= 8f) assertEquals(1 - away / 8, map.heights[at], 1e-3f)
             if (away > 8f) assertTrue(map.heights[at] <= 0f)
         }
@@ -51,7 +50,6 @@ class SpotMapTest {
         val spots = scattered(100)
         val map = SpotMap().apply { update(spots) }
         val heights = map.heights.copyOf()
-        val distances = map.distances.copyOf()
         val before = map.blocksDone
         val moved = spots.copyOf().also { it[150] += 1.5f }
         assertTrue(map.update(moved))
@@ -60,7 +58,6 @@ class SpotMapTest {
         assertExact(map, moved)
         map.update(spots)
         assertContentEquals(heights, map.heights)
-        assertContentEquals(distances, map.distances)
         map.update(spots.copyOf(150))
         assertExact(map, spots.copyOf(150))
     }
@@ -82,14 +79,11 @@ class SpotMapTest {
     }
 
     private fun assertExact(map: SpotMap, spots: FloatArray) = map.forPlaces { at, x, z ->
-        var nearest = Float.MAX_VALUE
         var highest = -Float.MAX_VALUE
         for (i in spots.indices step 3) {
             val away = hypot(x - spots[i], z - spots[i + 1])
-            nearest = minOf(nearest, away)
             highest = maxOf(highest, 1 - away / maxOf(spots[i + 2], 3 * map.texel))
         }
-        assertEquals(nearest, map.distances[at] * map.texel, 1e-2f)
         assertTrue(map.heights[at] >= highest - 1e-3f)
     }
 

@@ -7,12 +7,11 @@ import kotlin.math.sqrt
  * What a [Grid]'s spots look like from above, in [SIZE] by [SIZE] texels that lie still on the ground. The camera has
  * no part in it, so it changes only with the spots.
  *
- * Every texel holds two numbers. [heights] is 1 in the middle of a spot, 0 on its edge and falls evenly in between, with
- * the gaps between near spots filled. [distances] counts the texels to the middle of the nearest spot.
+ * [heights] is 1 in the middle of a spot, 0 on its edge and falls evenly in between, with the gaps between near spots
+ * filled.
  */
 internal class SpotMap {
     val heights = FloatArray(TEXELS)
-    val distances = FloatArray(TEXELS)
 
     /** Where the first texel starts on the ground, and how wide a texel is. */
     var left = 0f
@@ -34,11 +33,9 @@ internal class SpotMap {
     private val filled = FloatArray(TEXELS)
 
     private val steepest = FloatArray(BLOCKS)
-    private val farthest = FloatArray(BLOCKS)
     private val outdated = BooleanArray(BLOCKS)
     private val refilled = BooleanArray(BLOCKS)
 
-    private val middles = Cones()
     private val sides = Cones()
     private val shores = Cones()
 
@@ -50,7 +47,6 @@ internal class SpotMap {
         val moved = fit()
         gather()
         if (moved || old.isEmpty()) outdated.fill(true) else findOutdated(old)
-        middles.lowest(outdated, distances, null)
         sides.lowest(outdated, slopes, owners)
         blocksDone += outdated.count { it }
         summarise()
@@ -83,13 +79,9 @@ internal class SpotMap {
     }
 
     private fun gather() {
-        middles.clear()
         sides.clear()
         for (i in spots.indices step SPOT) {
-            val x = across(spots[i], left)
-            val y = across(spots[i + 1], top)
-            middles.add(x, y, 1f, 0f)
-            sides.add(x, y, 1 / radius(spots[i + 2]), 0f)
+            sides.add(across(spots[i], left), across(spots[i + 1], top), 1 / radius(spots[i + 2]), 0f)
         }
     }
 
@@ -98,7 +90,7 @@ internal class SpotMap {
     /** In texels. A spot too small for the map is drawn as the smallest that is not. */
     private fun radius(radius: Float) = maxOf(radius / texel, LEAST_RADIUS)
 
-    /** Finds the blocks in which a spot that came, went or changed is or was the nearest or the highest somewhere. */
+    /** Finds the blocks in which a spot that came, went or changed is or was the highest somewhere. */
     private fun findOutdated(old: FloatArray) {
         outdated.fill(false)
         for (i in 0 until maxOf(old.size, spots.size) step SPOT) {
@@ -117,7 +109,7 @@ internal class SpotMap {
         val slope = 1 / radius(from[at + 2])
         for (block in 0 until BLOCKS) {
             val nearest = distance(x - middleX(block), y - middleY(block)) - BLOCK_REACH
-            if (nearest <= farthest[block] || nearest * slope <= steepest[block]) outdated[block] = true
+            if (nearest * slope <= steepest[block]) outdated[block] = true
         }
     }
 
@@ -125,13 +117,8 @@ internal class SpotMap {
         for (block in 0 until BLOCKS) {
             if (!outdated[block]) continue
             var steep = 0f
-            var far = 0f
-            forTexels(block) {
-                steep = maxOf(steep, slopes[it])
-                far = maxOf(far, distances[it])
-            }
+            forTexels(block) { steep = maxOf(steep, slopes[it]) }
             steepest[block] = steep
-            farthest[block] = far
         }
     }
 

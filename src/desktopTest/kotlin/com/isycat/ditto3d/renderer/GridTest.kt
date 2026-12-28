@@ -27,12 +27,14 @@ class GridTest {
     }
 
     @Test
-    fun noSpotIsSmallerThanTheFadeRadius() = withRenderer { renderer ->
+    fun aSpotKeepsItsSizeOnTheGroundHoweverFarTheCameraIs() = withRenderer { renderer ->
         FrameReader(renderer).use { reader ->
-            val picture = reader.picture(fromAbove(spots(40f, 0f, 0f, 1f)), emptyList())
-            assertEquals(picture.axisX(2.5f), picture.axisX(18.5f))
-            assertTrue(picture.axisX(30.5f) in 1 until picture.axisX(18.5f))
-            assertEquals(0, picture.axisX(41.5f))
+            for ((step, reach) in listOf(0.5f to 12f, 1f to 48f, 10f to 96f)) {
+                val picture = reader.picture(fromAbove(spots(step * 40, 0f, 0f, 9f, step = step), reach), emptyList())
+                assertEquals(picture.axisX(0.75f, reach), picture.axisX(4.25f, reach), "whole within half, seen $reach far")
+                assertTrue(picture.axisX(7.25f, reach) in 1 until picture.axisX(4.25f, reach), "fading, seen $reach far")
+                assertEquals(0, picture.axisX(9.5f, reach), "nothing outside, seen $reach far")
+            }
         }
     }
 
@@ -46,8 +48,8 @@ class GridTest {
         }
     }
 
-    private fun spots(least: Float, vararg circles: Float) =
-        Grid(1f, least, ONE, floatArrayOf(0f, 0f), RED, GREEN, BLUE, GridSpots(circles))
+    private fun spots(fadeRadius: Float, vararg circles: Float, step: Float = 1f) =
+        Grid(step, fadeRadius, ONE, floatArrayOf(0f, 0f), RED, GREEN, BLUE, GridSpots(circles))
 
     /** Looks down at the ground up to [reach] from the origin, with X to the right. */
     private fun fromAbove(grid: Grid, reach: Float = REACH) = Frame(
@@ -67,8 +69,8 @@ class GridTest {
     )
 
     /** How green the X axis is at [x]. */
-    private fun Picture.axisX(x: Float): Int {
-        val column = ((x / REACH + 1) * SIZE / 2).toInt()
+    private fun Picture.axisX(x: Float, reach: Float = REACH): Int {
+        val column = ((x / reach + 1) * SIZE / 2).toInt()
         return (SIZE / 2 - 1..SIZE / 2).maxOf { pixel(column, it)[1] }
     }
 
