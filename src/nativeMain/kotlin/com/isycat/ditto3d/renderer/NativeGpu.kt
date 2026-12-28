@@ -7,6 +7,7 @@ import kotlinx.cinterop.MemScope
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
+import kotlinx.cinterop.allocArrayOf
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.cstr
 import kotlinx.cinterop.get
@@ -15,7 +16,6 @@ import kotlinx.cinterop.plus
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
-import kotlinx.cinterop.value
 
 /** WebGPU through wgpu, on Vulkan or Metal. */
 internal class NativeGpu(
@@ -70,7 +70,7 @@ internal class NativeGpu(
             (if (spec.target) WGPUTextureUsage_RenderAttachment else 0u) or
             (if (spec.sampled) WGPUTextureUsage_TextureBinding else 0u)
         if (spec.samples > 1 || spec.format == GpuFormat.DEPTH24) {
-            descriptor.usage = WGPUTextureUsage_RenderAttachment
+            descriptor.usage = WGPUTextureUsage_RenderAttachment or (if (spec.sampled) WGPUTextureUsage_TextureBinding else 0u)
         }
         descriptor.dimension = WGPUTextureDimension_2D
         descriptor.size.width = spec.width.convert()
@@ -131,7 +131,7 @@ internal class NativeGpu(
         NativeSampler(checkNotNull(wgpuDeviceCreateSampler(device, descriptor.ptr)))
     }
 
-    override fun layout(label: String, vararg slots: GpuSlot): GpuLayout = memScoped {
+    override fun layout(label: String, vararg slots: GpuSlot, after: GpuLayout?): GpuLayout = memScoped {
         val entries = allocArray<WGPUBindGroupLayoutEntry>(slots.size)
         slots.forEachIndexed { index, slot ->
             val entry = entries[index]
@@ -154,6 +154,13 @@ internal class NativeGpu(
                     entry.texture.sampleType = WGPUTextureSampleType_Float
                     entry.texture.viewDimension = WGPUTextureViewDimension_2D
                 }
+
+                GpuSlot.Depths -> {
+                    entry.visibility = WGPUShaderStage_Fragment
+                    entry.texture.sampleType = WGPUTextureSampleType_Depth
+                    entry.texture.viewDimension = WGPUTextureViewDimension_2D
+                    entry.texture.multisampled = if (samples > 1) 1u else 0u
+                }
             }
         }
         val group = alloc<WGPUBindGroupLayoutDescriptor>()
@@ -163,8 +170,9 @@ internal class NativeGpu(
         val groupLayout = checkNotNull(wgpuDeviceCreateBindGroupLayout(device, group.ptr))
         val descriptor = alloc<WGPUPipelineLayoutDescriptor>()
         text(descriptor.label, label)
-        descriptor.bindGroupLayoutCount = 1u
-        descriptor.bindGroupLayouts = alloc<WGPUBindGroupLayoutVar>().also { it.value = groupLayout }.ptr
+        val groups = listOfNotNull((after as NativeLayout?)?.group, groupLayout)
+        descriptor.bindGroupLayoutCount = groups.size.convert()
+        descriptor.bindGroupLayouts = allocArrayOf(groups)
         NativeLayout(groupLayout, checkNotNull(wgpuDeviceCreatePipelineLayout(device, descriptor.ptr)))
     }
 
@@ -221,13 +229,13 @@ internal class NativeGpu(
         descriptor.multisample.count = spec.samples.convert()
         descriptor.multisample.mask = UInt.MAX_VALUE
         val target = alloc<WGPUColorTargetState>()
-        target.format = spec.colour.wgpu
-        target.writeMask = WGPUColorWriteMask_All
+        spec.colour?.let { target.format = it.wgpu }
+        target.writeMask = if (spec.writesColour) WGPUColorWriteMask_All else WGPUColorWriteMask_None
         target.blend = blend(spec.blend)
         val fragment = alloc<WGPUFragmentState>()
         fragment.module = spec.shader.wgpu
         text(fragment.entryPoint, spec.fragmentEntry)
-        fragment.targetCount = 1u
+        fragment.targetCount = if (spec.colour == null) 0u else 1u
         fragment.targets = target.ptr
         descriptor.fragment = fragment.ptr
         NativePipeline(checkNotNull(wgpuDeviceCreateRenderPipeline(device, descriptor.ptr)))
@@ -259,7 +267,11 @@ internal class NativeGpu(
         val state = alloc<WGPUDepthStencilState>()
         state.format = GpuFormat.DEPTH24.wgpu
         state.depthWriteEnabled = if (depth.writes) WGPUOptionalBool_True else WGPUOptionalBool_False
-        state.depthCompare = if (depth.tests) WGPUCompareFunction_LessEqual else WGPUCompareFunction_Always
+        state.depthCompare = when (depth.test) {
+            GpuDepthTest.NOT_FARTHER -> WGPUCompareFunction_LessEqual
+            GpuDepthTest.SAME -> WGPUCompareFunction_Equal
+            GpuDepthTest.NONE -> WGPUCompareFunction_Always
+        }
         for (face in listOf(state.stencilFront, state.stencilBack)) {
             face.compare = WGPUCompareFunction_Always
             face.failOp = WGPUStencilOperation_Keep
@@ -274,13 +286,26 @@ internal class NativeGpu(
     private fun MemScope.blend(blend: GpuBlend): CPointer<WGPUBlendState>? {
         if (blend == GpuBlend.NONE) return null
         val state = alloc<WGPUBlendState>()
-        val screen = blend == GpuBlend.SCREEN
         state.color.operation = WGPUBlendOperation_Add
-        state.color.srcFactor = if (screen) WGPUBlendFactor_One else WGPUBlendFactor_SrcAlpha
-        state.color.dstFactor = if (screen) WGPUBlendFactor_OneMinusSrc else WGPUBlendFactor_OneMinusSrcAlpha
         state.alpha.operation = WGPUBlendOperation_Add
         state.alpha.srcFactor = WGPUBlendFactor_One
         state.alpha.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha
+        when (blend) {
+            GpuBlend.SCREEN -> {
+                state.color.srcFactor = WGPUBlendFactor_One
+                state.color.dstFactor = WGPUBlendFactor_OneMinusSrc
+            }
+
+            GpuBlend.BEHIND -> for (part in listOf(state.color, state.alpha)) {
+                part.srcFactor = WGPUBlendFactor_OneMinusDstAlpha
+                part.dstFactor = WGPUBlendFactor_One
+            }
+
+            else -> {
+                state.color.srcFactor = WGPUBlendFactor_SrcAlpha
+                state.color.dstFactor = WGPUBlendFactor_OneMinusSrcAlpha
+            }
+        }
         return state.ptr
     }
 

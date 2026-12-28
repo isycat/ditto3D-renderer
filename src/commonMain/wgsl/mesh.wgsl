@@ -31,7 +31,8 @@ struct VsIn {
 }
 
 struct VsOut {
-    @builtin(position) clip_pos: vec4<f32>,
+    // The same in every pass, because layers are found by their depth.
+    @builtin(position) @invariant clip_pos: vec4<f32>,
     @location(0) world_pos: vec3<f32>,
     @location(1) vert_normal: vec3<f32>,
     @location(2) color: vec3<f32>,
@@ -476,8 +477,21 @@ fn parallax_occlusion_uv(
     return select(shifted, clamp(shifted, tile_min, tile_max), multi_tile);
 }
 
-@fragment
-fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+// What a pixel shows of a surface: which way it faces and where in the textures it lies.
+struct Spot {
+    n: vec3<f32>,
+    view_dir: vec3<f32>,
+    ndotv: f32,
+    dp1: vec3<f32>,
+    dp2: vec3<f32>,
+    duv1: vec2<f32>,
+    duv2: vec2<f32>,
+    uv: vec2<f32>,
+    grad_x: vec2<f32>,
+    grad_y: vec2<f32>,
+}
+
+fn spot(in: VsOut, front_facing: bool) -> Spot {
     // Compute derivatives unconditionally in uniform control flow for WGSL validity.
     let dp1 = dpdx(in.world_pos);
     let dp2 = dpdy(in.world_pos);
@@ -507,13 +521,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         n = -n;
         raw_ndotv = -raw_ndotv;
     }
-    var ndotv = max(0.0, raw_ndotv);
-
-    var base = in.color;
-    var ao = 1.0;
-    var rough = 0.48;
-    var metal = 0.0;
-    var emissive = vec3<f32>(0.0);
+    let ndotv = max(0.0, raw_ndotv);
 
     let grid_x = max(u_mesh.udim_grid.x, 1);
     let grid_y = max(u_mesh.udim_grid.y, 1);
@@ -549,6 +557,34 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
             disp_scale,
         );
     }
+
+    return Spot(n, view_dir, ndotv, dp1, dp2, duv1, duv2, final_uv, grad_x, grad_y);
+}
+
+// How much of what lies behind a pixel its surface hides, as `shade` finds it.
+fn alpha_at(at: Spot) -> f32 {
+    let texel = textureSampleGrad(u_base_tex, u_sampler, at.uv, at.grad_x, at.grad_y);
+    return select(1.0, texel.a, u_mesh.tex_flags.x != 0) * u_mesh.camera_pos_opacity.w;
+}
+
+fn shade(in: VsOut, at: Spot) -> vec4<f32> {
+    let dp1 = at.dp1;
+    let dp2 = at.dp2;
+    let duv1 = at.duv1;
+    let duv2 = at.duv2;
+    let view_dir = at.view_dir;
+    let final_uv = at.uv;
+    let grad_x = at.grad_x;
+    let grad_y = at.grad_y;
+    let solo = i32(round(u_mesh.camera_up_solo.w));
+    let shading = i32(round(u_mesh.camera_right_shading.w));
+    var n = at.n;
+    var ndotv = at.ndotv;
+    var base = in.color;
+    var ao = 1.0;
+    var rough = 0.48;
+    var metal = 0.0;
+    var emissive = vec3<f32>(0.0);
 
     // Sample with explicit gradients so uniform control flow is never violated on any driver.
     let base_sample = textureSampleGrad(u_base_tex, u_sampler, final_uv, grad_x, grad_y);
@@ -662,4 +698,128 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     let xray_alpha = mix(0.28, 0.62, xray_fresnel);
     let alpha = select(tex_alpha * opacity, xray_alpha * tex_alpha * opacity, shading == 3);
     return vec4<f32>(clamp(lit, vec3<f32>(0.0), vec3<f32>(1.0)), alpha);
+}
+
+@fragment
+fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    return shade(in, spot(in, front_facing));
+}
+
+// Transparent surfaces. A material that lets light through may still have parts that do not: those are drawn with the
+// opaque meshes. The rest is taken apart into layers, the nearest first. Each layer takes two passes: one finds the depth
+// of the nearest surface behind the last layer, and one draws what has that depth behind the layers so far.
+
+// From this alpha on, a surface hides everything behind it.
+const OPAQUE: f32 = 0.998;
+// Below this, nothing of it shows.
+const CLEAR: f32 = 0.01;
+
+// `SAMPLES` and `Depths` come before this file: they depend on how many samples the main pass has.
+@group(1) @binding(0) var u_last_layer: Depths;
+@group(1) @binding(1) var u_opaque: Depths;
+
+fn is_layer(alpha: f32) -> bool {
+    return alpha >= CLEAR && alpha < OPAQUE;
+}
+
+// Which samples of a pixel lie behind the last layer and before what is opaque. A triangle's depth changes evenly over
+// the picture, so its depth at each sample follows from the one at the pixel's centre, and the surface is shaded only once.
+fn samples_behind(pos: vec4<f32>, slope: vec2<f32>, is_first: bool) -> u32 {
+    // WebGPU says where the samples of a pixel are.
+    var places = array<vec2<f32>, 4>(
+        vec2<f32>(-0.125, -0.375),
+        vec2<f32>(0.375, -0.125),
+        vec2<f32>(-0.375, 0.125),
+        vec2<f32>(0.125, 0.375),
+    );
+    let pixel = vec2<i32>(pos.xy);
+    // More than rounding can change, so that no surface comes before or behind itself.
+    let least = 4e-7 + 1e-3 * (abs(slope.x) + abs(slope.y));
+    var mask = 0u;
+    for (var i = 0; i < SAMPLES; i = i + 1) {
+        let depth = pos.z + select(0.0, dot(places[i], slope), SAMPLES > 1);
+        let is_behind = is_first || depth > textureLoad(u_last_layer, pixel, i) + least;
+        if (is_behind && depth <= textureLoad(u_opaque, pixel, i) + least) {
+            mask = mask | (1u << u32(i));
+        }
+    }
+    return mask;
+}
+
+@fragment
+fn fs_opaque_parts(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    let at = spot(in, front_facing);
+    let color = shade(in, at);
+    if (alpha_at(at) < OPAQUE) {
+        discard;
+    }
+    return color;
+}
+
+fn layer_samples(in: VsOut, front_facing: bool, is_first: bool) -> u32 {
+    let slope = vec2<f32>(dpdx(in.clip_pos.z), dpdy(in.clip_pos.z));
+    let alpha = alpha_at(spot(in, front_facing));
+    return select(0u, samples_behind(in.clip_pos, slope, is_first), is_layer(alpha));
+}
+
+@fragment
+fn fs_first_layer(in: VsOut, @builtin(front_facing) front_facing: bool) -> @builtin(sample_mask) u32 {
+    let mask = layer_samples(in, front_facing, true);
+    if (mask == 0u) {
+        discard;
+    }
+    return mask;
+}
+
+@fragment
+fn fs_next_layer(in: VsOut, @builtin(front_facing) front_facing: bool) -> @builtin(sample_mask) u32 {
+    let mask = layer_samples(in, front_facing, false);
+    if (mask == 0u) {
+        discard;
+    }
+    return mask;
+}
+
+// Light that is already dimmed by its alpha, so that layers add up as light does.
+fn layer_light(in: VsOut, at: Spot) -> vec4<f32> {
+    let color = shade(in, at);
+    return vec4<f32>(srgb_to_linear(color.rgb) * color.a, color.a);
+}
+
+@fragment
+fn fs_layer(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    let at = spot(in, front_facing);
+    let light = layer_light(in, at);
+    if (!is_layer(alpha_at(at))) {
+        discard;
+    }
+    return light;
+}
+
+struct RestOut {
+    @location(0) light: vec4<f32>,
+    @builtin(sample_mask) mask: u32,
+}
+
+// Everything behind the last layer, in no particular order.
+@fragment
+fn fs_rest(in: VsOut, @builtin(front_facing) front_facing: bool) -> RestOut {
+    let slope = vec2<f32>(dpdx(in.clip_pos.z), dpdy(in.clip_pos.z));
+    let at = spot(in, front_facing);
+    var out: RestOut;
+    out.light = layer_light(in, at);
+    out.mask = samples_behind(in.clip_pos, slope, false);
+    if (!is_layer(alpha_at(at)) || out.mask == 0u) {
+        discard;
+    }
+    return out;
+}
+
+// Only its depth counts: edges and points behind a transparent surface stay hidden.
+@fragment
+fn fs_covers(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    if (alpha_at(spot(in, front_facing)) < CLEAR) {
+        discard;
+    }
+    return vec4<f32>(0.0);
 }

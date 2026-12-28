@@ -42,6 +42,10 @@ starts use it again, and a new version replaces it. An app can choose otherwise 
 Meshes and textures are read straight from the app's memory. After a change, an app names the vertices, indices or texels
 that changed, and only those are sent to the GPU.
 
+A surface lets light through where the alpha of its base colour texture, or the opacity of its draw, is below 1. The four nearest
+of them at each pixel lie in the right order however they are drawn, and those behind them show without one. A frame without
+such surfaces takes no extra passes. With them, a frame draws their meshes about ten times.
+
 ## Build
 
 You need git, a JDK and [Rust](https://rustup.rs) with the toolchain named in `gradle/libs.versions.toml`. The build

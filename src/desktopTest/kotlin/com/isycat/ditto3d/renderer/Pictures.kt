@@ -6,9 +6,9 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /** Runs [test] with a renderer, or not at all on a machine without Vulkan or Metal. Fails on anything WebGPU rejects. */
-internal fun withRenderer(test: (Renderer) -> Unit) {
+internal fun withRenderer(samples: Int? = null, test: (Renderer) -> Unit) {
     val rejected = mutableListOf<String>()
-    val renderer = Renderer.open { rejected += it }
+    val renderer = Renderer.open(samples) { rejected += it }
     if (renderer == null) {
         println("Skipped: there is no Vulkan or Metal here")
         return

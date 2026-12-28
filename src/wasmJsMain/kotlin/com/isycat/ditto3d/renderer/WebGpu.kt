@@ -89,18 +89,22 @@ internal class WebGpu(val device: JsDevice, override val name: String, override 
     override fun sampler(repeats: Boolean, anisotropy: Int): GpuSampler =
         WebSampler(createSampler(device, if (repeats) "repeat" else "clamp-to-edge", anisotropy))
 
-    override fun layout(label: String, vararg slots: GpuSlot): GpuLayout {
+    override fun layout(label: String, vararg slots: GpuSlot, after: GpuLayout?): GpuLayout {
         val entries = jsList()
         slots.forEachIndexed { binding, slot ->
             val entry = when (slot) {
                 is GpuSlot.Uniforms -> uniformsEntry(binding, slot.bytes)
                 is GpuSlot.Sampler -> samplerEntry(binding, slot.inVertexStage)
                 is GpuSlot.Texture -> textureEntry(binding, slot.inVertexStage)
+                GpuSlot.Depths -> depthsEntry(binding, multisampled = samples > 1)
             }
             add(entries, entry)
         }
         val groups = createBindGroupLayout(device, label, entries)
-        return WebLayout(groups, createPipelineLayout(device, label, groups))
+        val all = jsList()
+        (after as WebLayout?)?.let { add(all, it.js) }
+        add(all, groups)
+        return WebLayout(groups, createPipelineLayout(device, label, all))
     }
 
     override fun bindings(layout: GpuLayout, vararg resources: GpuResource): GpuBindings {
@@ -127,15 +131,23 @@ internal class WebGpu(val device: JsDevice, override val name: String, override 
             vertexEntry = spec.vertexEntry,
             vertexBuffers = jsList().also { list -> spec.vertices?.let { add(list, it.toJs()) } },
             fragmentEntry = spec.fragmentEntry,
-            target = when (spec.blend) {
-                GpuBlend.NONE -> colourTarget(spec.colour.js)
-                GpuBlend.ALPHA -> colourTarget(spec.colour.js, "src-alpha", "one-minus-src-alpha")
-                GpuBlend.SCREEN -> colourTarget(spec.colour.js, "one", "one-minus-src")
+            target = spec.colour?.let {
+                when (spec.blend) {
+                    GpuBlend.NONE -> colourTarget(it.js, spec.writesColour)
+                    GpuBlend.ALPHA -> colourTarget(it.js, "src-alpha", "one-minus-src-alpha")
+                    GpuBlend.SCREEN -> colourTarget(it.js, "one", "one-minus-src")
+                    GpuBlend.BEHIND -> colourTarget(it.js, "one-minus-dst-alpha", "one", "one-minus-dst-alpha", "one")
+                }
             },
             topology = if (spec.lines) "line-list" else "triangle-list",
             cullMode = if (spec.hidesBacks) "back" else "none",
             depthStencil = spec.depth?.let {
-                depthState(GpuFormat.DEPTH24.js, it.writes, if (it.tests) "less-equal" else "always", it.bias, it.slopeBias)
+                val compare = when (it.test) {
+                    GpuDepthTest.NOT_FARTHER -> "less-equal"
+                    GpuDepthTest.SAME -> "equal"
+                    GpuDepthTest.NONE -> "always"
+                }
+                depthState(GpuFormat.DEPTH24.js, it.writes, compare, it.bias, it.slopeBias)
             },
             samples = spec.samples,
         ),
@@ -212,14 +224,17 @@ private class WebEncoder(private val queue: JsAny, private val js: JsEncoder) : 
             beginPass(
                 encoder = js,
                 label = spec.label,
-                view = spec.colour.js,
+                view = spec.colour?.js,
                 resolve = spec.resolve?.js,
                 clears = clear != null,
+                keeps = spec.resolve == null || spec.keepsColour,
                 r = clear?.get(0) ?: 0f,
                 g = clear?.get(1) ?: 0f,
                 b = clear?.get(2) ?: 0f,
                 a = clear?.get(3) ?: 0f,
                 depth = spec.depth?.js,
+                clearsDepth = spec.clearsDepth,
+                keepsDepth = spec.keepsDepth,
             ),
         )
     }
@@ -230,9 +245,9 @@ private class WebEncoder(private val queue: JsAny, private val js: JsEncoder) : 
 private class WebPass(private val js: JsPass) : GpuPass {
     override fun pipeline(pipeline: GpuPipeline): Unit = js.setPipeline((pipeline as WebPipeline).js)
 
-    override fun bindings(bindings: GpuBindings, offset: Int) {
-        val group = (bindings as WebBindings).js
-        if (offset == GpuPass.NO_UNIFORMS) js.setBindGroup(0, group) else bindAt(js, group, offset)
+    override fun bindings(bindings: GpuBindings, offset: Int, group: Int) {
+        val bound = (bindings as WebBindings).js
+        if (offset == GpuPass.NO_UNIFORMS) js.setBindGroup(group, bound) else bindAt(js, group, bound, offset)
     }
 
     override fun vertices(buffer: GpuBuffer): Unit = js.setVertexBuffer(0, buffer.js)

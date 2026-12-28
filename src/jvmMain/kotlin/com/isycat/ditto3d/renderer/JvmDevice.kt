@@ -7,11 +7,19 @@ import java.lang.foreign.ValueLayout.JAVA_INT
 import java.lang.invoke.MethodHandles
 import java.lang.invoke.MethodType
 
-public actual fun Renderer.Companion.open(onError: (String) -> Unit): Renderer? = jvmGpu(onError)?.let(::Renderer)
+public actual fun Renderer.Companion.open(onError: (String) -> Unit): Renderer? = open(samples = null, onError)
 
-internal fun jvmGpu(onError: (String) -> Unit): JvmGpu? = if (WgpuLibrary.isAvailable) scoped { gpu(onError) } else null
+internal actual fun Renderer.Companion.open(samples: Int?, onError: (String) -> Unit): Renderer? = jvmGpu(samples, onError)?.let(::Renderer)
 
-private fun Arena.gpu(onError: (String) -> Unit): JvmGpu? {
+internal fun jvmGpu(samples: Int?, onError: (String) -> Unit): JvmGpu? = if (WgpuLibrary.isAvailable) {
+    scoped {
+        gpu(samples, onError)
+    }
+} else {
+    null
+}
+
+private fun Arena.gpu(wanted: Int?, onError: (String) -> Unit): JvmGpu? {
     val options = struct(WGPUInstanceExtras_SIZE)
     options[WGPUInstanceExtras_chain + WGPUChainedStruct_sType] = WGPUSType_InstanceExtras
     options[WGPUInstanceExtras_backends] = WGPUInstanceBackend_Vulkan or WGPUInstanceBackend_Metal
@@ -27,7 +35,7 @@ private fun Arena.gpu(onError: (String) -> Unit): JvmGpu? {
     Wgpu.adapterGetInfo(adapter, info)
     val api = if (info.get(JAVA_INT, WGPUAdapterInfo_backendType) == WGPUBackendType_Metal) "Metal" else "Vulkan"
     val name = "$api (${info.text(WGPUAdapterInfo_device)})"
-    val samples = if (info.get(JAVA_INT, WGPUAdapterInfo_adapterType) == WGPUAdapterType_CPU) 1 else SAMPLES
+    val samples = wanted ?: if (info.get(JAVA_INT, WGPUAdapterInfo_adapterType) == WGPUAdapterType_CPU) 1 else SAMPLES
     Wgpu.adapterInfoFreeMembers(info)
     val memory = Arena.ofShared()
     return JvmGpu(instance, adapter, device(adapter, onError, memory), name, samples, memory)

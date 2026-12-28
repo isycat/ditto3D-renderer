@@ -12,11 +12,11 @@ import kotlinx.cinterop.value
 internal class NativeEncoder(private val encoder: WGPUCommandEncoder, private val queue: WGPUQueue) : GpuEncoder {
     override fun pass(spec: GpuPassSpec): GpuPass = memScoped {
         val colour = alloc<WGPURenderPassColorAttachment>()
-        colour.view = spec.colour.wgpu
+        colour.view = spec.colour?.wgpu
         colour.depthSlice = WGPU_DEPTH_SLICE_UNDEFINED
         colour.resolveTarget = spec.resolve?.wgpu
         colour.loadOp = if (spec.clear == null) WGPULoadOp_Load else WGPULoadOp_Clear
-        colour.storeOp = if (spec.resolve == null) WGPUStoreOp_Store else WGPUStoreOp_Discard
+        colour.storeOp = if (spec.resolve == null || spec.keepsColour) WGPUStoreOp_Store else WGPUStoreOp_Discard
         spec.clear?.let {
             colour.clearValue.r = it[0].toDouble()
             colour.clearValue.g = it[1].toDouble()
@@ -25,13 +25,13 @@ internal class NativeEncoder(private val encoder: WGPUCommandEncoder, private va
         }
         val descriptor = alloc<WGPURenderPassDescriptor>()
         text(descriptor.label, spec.label)
-        descriptor.colorAttachmentCount = 1u
+        descriptor.colorAttachmentCount = if (spec.colour == null) 0u else 1u
         descriptor.colorAttachments = colour.ptr
         spec.depth?.let {
             val depth = alloc<WGPURenderPassDepthStencilAttachment>()
             depth.view = it.wgpu
-            depth.depthLoadOp = WGPULoadOp_Clear
-            depth.depthStoreOp = WGPUStoreOp_Discard
+            depth.depthLoadOp = if (spec.clearsDepth) WGPULoadOp_Clear else WGPULoadOp_Load
+            depth.depthStoreOp = if (spec.keepsDepth) WGPUStoreOp_Store else WGPUStoreOp_Discard
             depth.depthClearValue = 1f
             descriptor.depthStencilAttachment = depth.ptr
         }
@@ -67,14 +67,14 @@ internal class NativePass(private val pass: WGPURenderPassEncoder) : GpuPass {
 
     override fun pipeline(pipeline: GpuPipeline): Unit = wgpuRenderPassEncoderSetPipeline(pass, (pipeline as NativePipeline).wgpu)
 
-    override fun bindings(bindings: GpuBindings, offset: Int) {
-        val group = (bindings as NativeBindings).wgpu
+    override fun bindings(bindings: GpuBindings, offset: Int, group: Int) {
+        val bound = (bindings as NativeBindings).wgpu
         if (offset == GpuPass.NO_UNIFORMS) {
-            wgpuRenderPassEncoderSetBindGroup(pass, 0u, group, 0u, null)
+            wgpuRenderPassEncoderSetBindGroup(pass, group.convert(), bound, 0u, null)
             return
         }
         offsets[0] = offset.toUInt()
-        offsets.usePinned { wgpuRenderPassEncoderSetBindGroup(pass, 0u, group, 1u, it.addressOf(0)) }
+        offsets.usePinned { wgpuRenderPassEncoderSetBindGroup(pass, group.convert(), bound, 1u, it.addressOf(0)) }
     }
 
     override fun vertices(buffer: GpuBuffer): Unit = wgpuRenderPassEncoderSetVertexBuffer(pass, 0u, buffer.wgpu, 0u, WGPU_WHOLE_SIZE)

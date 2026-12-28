@@ -30,7 +30,8 @@ internal interface Gpu : AutoCloseable {
 
     fun sampler(repeats: Boolean, anisotropy: Int): GpuSampler
 
-    fun layout(label: String, vararg slots: GpuSlot): GpuLayout
+    /** Shaders find [slots] in group 0, or in group 1 where pipelines also use the group of the layout [after]. */
+    fun layout(label: String, vararg slots: GpuSlot, after: GpuLayout? = null): GpuLayout
 
     /** One resource for each slot of [layout], in the same order. */
     fun bindings(layout: GpuLayout, vararg resources: GpuResource): GpuBindings
@@ -117,6 +118,9 @@ internal sealed interface GpuSlot {
     class Sampler(val inVertexStage: Boolean = false) : GpuSlot
 
     class Texture(val inVertexStage: Boolean = false) : GpuSlot
+
+    /** A texture of depths with as many samples as the main pass. */
+    data object Depths : GpuSlot
 }
 
 internal enum class GpuBlend {
@@ -125,12 +129,17 @@ internal enum class GpuBlend {
 
     /** Adds light to what is there, and less of it where that is already bright. */
     SCREEN,
+
+    /** Goes behind what is there. Both are light that is already dimmed by its alpha. */
+    BEHIND,
 }
+
+/** What a pixel's depth is compared with: the one that was drawn before. */
+internal enum class GpuDepthTest { NOT_FARTHER, SAME, NONE }
 
 internal data class GpuDepth(
     val writes: Boolean = false,
-    /** Whether only what is as near as what was drawn before is drawn. */
-    val tests: Boolean = true,
+    val test: GpuDepthTest = GpuDepthTest.NOT_FARTHER,
     val bias: Int = 0,
     val slopeBias: Float = 0f,
 )
@@ -145,7 +154,9 @@ internal class GpuPipelineSpec(
     val lines: Boolean = false,
     /** Whether triangles are left out whose corners go clockwise as they are seen. */
     val hidesBacks: Boolean = false,
-    val colour: GpuFormat = GpuFormat.BGRA8,
+    /** Null for a pass without colours. */
+    val colour: GpuFormat? = GpuFormat.BGRA8,
+    val writesColour: Boolean = true,
     val blend: GpuBlend = GpuBlend.NONE,
     val depth: GpuDepth? = null,
     val samples: Int = 1,
@@ -153,12 +164,16 @@ internal class GpuPipelineSpec(
 
 internal class GpuPassSpec(
     val label: String,
-    val colour: GpuView,
+    val colour: GpuView?,
     val resolve: GpuView? = null,
     /** Red, green, blue and alpha to start from, or null to keep what is there. */
     val clear: FloatArray? = null,
-    /** Starts at the far plane and is not kept. */
+    /** Whether [colour] is still needed after it went to [resolve]. */
+    val keepsColour: Boolean = false,
     val depth: GpuView? = null,
+    /** Whether [depth] starts at the far plane, and not as the last pass left it. */
+    val clearsDepth: Boolean = true,
+    val keepsDepth: Boolean = false,
 )
 
 /** Records a frame. */
@@ -174,7 +189,7 @@ internal interface GpuPass {
     fun pipeline(pipeline: GpuPipeline)
 
     /** [offset] is where the layout's uniforms start, for a layout that has any. */
-    fun bindings(bindings: GpuBindings, offset: Int = NO_UNIFORMS)
+    fun bindings(bindings: GpuBindings, offset: Int = NO_UNIFORMS, group: Int = 0)
 
     fun vertices(buffer: GpuBuffer)
 

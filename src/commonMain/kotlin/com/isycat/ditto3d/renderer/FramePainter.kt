@@ -42,6 +42,7 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
         uniforms.send()
         overlayLayers.update(overlays)
 
+        setup.isLayered = frame.channel == null && frame.shading !in UNLAYERED && batches.any { it.isTransparent }
         setup.outlines = batches.any { it.selected }
         if (setup.outlines && outlineMaskIsOutdated(frame)) drawOutlineMask(encoder, targets)
         setup.glows = wantsBloom && batches.any { it.material.glows }
@@ -50,12 +51,13 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
     }
 
     private class Setup(val targets: Targets, val fixed: FixedBindings, val sized: SizedBindings, val blocks: FrameBlocks) {
+        var isLayered = false
         var glows = false
         var outlines = false
     }
 
     private fun drawPicture(encoder: GpuEncoder, frame: Frame, setup: Setup, picture: GpuView) {
-        val blocks = setup.blocks
+        if (setup.isLayered) return drawLayeredPicture(encoder, frame, setup, picture)
         val samples = setup.targets.colour?.view
         val spec = GpuPassSpec(
             "main",
@@ -65,14 +67,79 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
             depth = setup.targets.depth.view,
         )
         encoder.pass(spec) {
-            cover(pipelines.backdrop, setup.fixed.backdrop, blocks.backdrop)
+            cover(pipelines.backdrop, setup.fixed.backdrop, setup.blocks.backdrop)
             if (frame.shading != Shading.WIREFRAME) {
                 drawBatches(if (frame.shading == Shading.XRAY) pipelines.xray else pipelines.mesh)
             }
-            if (frame.grid != null) cover(pipelines.grid, setup.fixed.grid, blocks.grid)
-            if (setup.glows) cover(pipelines.bloom, setup.sized.bloom, blocks.bloom)
-            if (setup.outlines) cover(pipelines.outline, setup.sized.outline, blocks.outline)
-            overlayLayers.draw(this, setup.fixed.overlay, blocks.overlay, blocks.topOverlay)
+            drawGrid(frame, setup)
+            drawEffects(setup)
+        }
+    }
+
+    private fun GpuPass.drawGrid(frame: Frame, setup: Setup) {
+        if (frame.grid != null) cover(pipelines.grid, setup.fixed.grid, setup.blocks.grid)
+    }
+
+    /** What lies over the meshes. */
+    private fun GpuPass.drawEffects(setup: Setup) {
+        val blocks = setup.blocks
+        if (setup.glows) cover(pipelines.bloom, setup.sized.bloom, blocks.bloom)
+        if (setup.outlines) cover(pipelines.outline, setup.sized.outline, blocks.outline)
+        overlayLayers.draw(this, setup.fixed.overlay, blocks.overlay, blocks.topOverlay)
+    }
+
+    /** First everything that hides what is behind it, then the transparent surfaces, and what lies over them last. */
+    private fun drawLayeredPicture(encoder: GpuEncoder, frame: Frame, setup: Setup, picture: GpuView) {
+        val layers = setup.targets.layers(gpu)
+        val samples = setup.targets.colour?.view
+        val opaque = GpuPassSpec(
+            "opaque",
+            colour = samples ?: layers.behind.view,
+            resolve = layers.behind.view.takeIf { samples != null },
+            clear = frame.background.top,
+            keepsColour = true,
+            depth = layers.opaque.view,
+            keepsDepth = true,
+        )
+        encoder.pass(opaque) {
+            cover(pipelines.backdrop, setup.fixed.backdrop, setup.blocks.backdrop)
+            drawBatches(pipelines.mesh) { !it.isTransparent }
+            drawBatches(pipelines.opaqueParts) { it.isTransparent }
+            drawGrid(frame, setup)
+        }
+        drawLayers(encoder, layers, setup.sized.layers(layers))
+        val main = GpuPassSpec(
+            "main",
+            colour = samples ?: picture,
+            resolve = picture.takeIf { samples != null },
+            depth = layers.opaque.view,
+            clearsDepth = false,
+        )
+        encoder.pass(main) {
+            pipeline(pipelines.through)
+            bindings(setup.sized.layers(layers).through)
+            draw(3)
+            drawBatches(pipelines.covers) { it.isTransparent }
+            drawEffects(setup)
+        }
+    }
+
+    private fun drawLayers(encoder: GpuEncoder, targets: LayerTargets, bound: LayerBindings) {
+        val into = targets.samples ?: targets.light
+        for (layer in 0 until LAYERS) {
+            val depth = targets.depths[layer % 2].view
+            val before = bound.before[layer % 2]
+            encoder.pass(GpuPassSpec("layer depth", colour = null, depth = depth, keepsDepth = true)) {
+                drawBatches(if (layer == 0) pipelines.firstLayer else pipelines.nextLayer, before) { it.isTransparent }
+            }
+            val clear = NOTHING.takeIf { layer == 0 }
+            encoder.pass(GpuPassSpec("layer", into.view, clear = clear, depth = depth, clearsDepth = false, keepsDepth = true)) {
+                drawBatches(pipelines.layer, before) { it.isTransparent }
+            }
+        }
+        val resolve = targets.light.view.takeIf { targets.samples != null }
+        encoder.pass(GpuPassSpec("rest", into.view, resolve)) {
+            drawBatches(pipelines.rest, bound.before[LAYERS % 2]) { it.isTransparent }
         }
     }
 
@@ -112,6 +179,7 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
             batch.hidesBacks = looks.hidesBacks
             batch.uniforms = uniforms.meshBlock(frame, material, draw.opacity)
             batch.selected = draw.selected
+            batch.isTransparent = material.isTransparent || draw.opacity < 1f
         }
     }
 
@@ -143,7 +211,7 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
     private fun drawOutlineMask(encoder: GpuEncoder, targets: Targets) {
         outlineMasksDrawn++
         encoder.pass(GpuPassSpec("outline mask", targets.outlineMask.view, clear = NOTHING)) {
-            drawBatches(pipelines.outlineMask, selectedOnly = true)
+            drawBatches(pipelines.outlineMask) { it.selected }
         }
     }
 
@@ -171,24 +239,26 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
         draw(3)
     }
 
-    private fun GpuPass.drawBatches(pipelines: Sided, selectedOnly: Boolean = false) {
+    /** [layers] are the bindings beside the material's, for pipelines that use them. */
+    private inline fun GpuPass.drawBatches(pipelines: Sided, layers: GpuBindings? = null, isDrawn: (Batch) -> Boolean = { true }) {
         var bound: MeshEntry? = null
         var set: GpuPipeline? = null
-        batches.forEach {
-            if (it.selected || !selectedOnly) {
-                val wanted = if (it.hidesBacks) pipelines.front else pipelines.both
-                if (wanted !== set) {
-                    set = wanted
-                    pipeline(wanted)
-                }
-                bindings(it.material.bindings, it.uniforms)
-                if (it.mesh !== bound) {
-                    bound = it.mesh
-                    vertices(it.mesh.vertices)
-                    indices(it.mesh.indices)
-                }
-                drawIndexed(it.indexCount, it.firstIndex)
+        for (i in 0 until batches.size) {
+            val batch = batches.all[i]
+            if (!isDrawn(batch)) continue
+            val wanted = if (batch.hidesBacks) pipelines.front else pipelines.both
+            if (wanted !== set) {
+                set = wanted
+                pipeline(wanted)
+                layers?.let { bindings(it, group = 1) }
             }
+            bindings(batch.material.bindings, batch.uniforms)
+            if (batch.mesh !== bound) {
+                bound = batch.mesh
+                vertices(batch.mesh.vertices)
+                indices(batch.mesh.indices)
+            }
+            drawIndexed(batch.indexCount, batch.firstIndex)
         }
     }
 
@@ -262,14 +332,32 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
             targets.emitted.view,
         )
 
+        private var layered: LayerBindings? = null
+
+        fun layers(targets: LayerTargets): LayerBindings = layered ?: LayerBindings(targets).also { layered = it }
+
         private fun blur(texture: GpuTexture) =
             gpu.bindings(pipelines.blurLayout, GpuResource.Uniforms(buffer, Pipelines.BLUR_BYTES), clampedSampler, texture.view)
 
-        override fun close(): Unit = listOf(outline, emitted, glow, blurredAcross, bloom).forEach { it.close() }
+        override fun close() {
+            listOf(outline, emitted, glow, blurredAcross, bloom).forEach { it.close() }
+            layered?.close()
+        }
+    }
+
+    private inner class LayerBindings(targets: LayerTargets) : AutoCloseable {
+        /** For a layer whose depth goes to the first or the second of [LayerTargets.depths]: the other one, and what is opaque. */
+        val before = targets.depths.reversed().map { gpu.bindings(pipelines.layerLayout, it.view, targets.opaque.view) }
+        val through = gpu.bindings(pipelines.throughLayout, targets.behind.view, targets.light.view)
+
+        override fun close(): Unit = (before + through).forEach { it.close() }
     }
 
     private companion object {
         const val FIXED_BLOCKS = 8
+
+        /** How many layers of transparent surfaces lie in the right order. What is behind them all shows without one. */
+        const val LAYERS = 4
 
         /** The part of the light a surface emits that a lens spreads around it. More of it lies over dark surfaces like fog. */
         const val GLOW_INTENSITY = 0.06f
@@ -278,6 +366,7 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
         const val OVERLAY_BIAS = 0.000045f
         const val TOP_OVERLAY_BIAS = 0.00012f
         val GLOWING = setOf(Shading.STUDIO, Shading.CLAY, Shading.SOLID)
+        val UNLAYERED = setOf(Shading.WIREFRAME, Shading.XRAY)
         val NOTHING = FloatArray(4)
         val NO_MATERIAL = Material()
     }

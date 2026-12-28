@@ -62,3 +62,14 @@ static void ditto3d_shrink_rows(
         );
     }
 }
+
+// Whether a texel of an area has an alpha, its last byte, below 255.
+static int ditto3d_is_transparent(const uint32_t *image, int image_width, int x, int y, int width, int height) {
+    for (int row = y; row < y + height; row++) {
+        const uint32_t *texels = image + (int64_t) row * image_width + x;
+        uint32_t all = UINT32_MAX;
+        for (int i = 0; i < width; i++) all &= texels[i];
+        if (all < 0xFF000000u) return 1;
+    }
+    return 0;
+}

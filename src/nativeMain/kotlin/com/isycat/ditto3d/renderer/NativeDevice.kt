@@ -12,9 +12,12 @@ import kotlinx.cinterop.readValue
 import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.useContents
 
-public actual fun Renderer.Companion.open(onError: (String) -> Unit): Renderer? = nativeGpu(onError)?.let(::Renderer)
+public actual fun Renderer.Companion.open(onError: (String) -> Unit): Renderer? = open(samples = null, onError)
 
-internal fun nativeGpu(onError: (String) -> Unit): NativeGpu? = memScoped {
+internal actual fun Renderer.Companion.open(samples: Int?, onError: (String) -> Unit): Renderer? =
+    nativeGpu(samples, onError)?.let(::Renderer)
+
+internal fun nativeGpu(wanted: Int?, onError: (String) -> Unit): NativeGpu? = memScoped {
     val options = alloc<WGPUInstanceExtras>()
     options.chain.sType = WGPUSType_InstanceExtras.convert()
     options.backends = WGPUInstanceBackend_Vulkan or WGPUInstanceBackend_Metal
@@ -30,7 +33,7 @@ internal fun nativeGpu(onError: (String) -> Unit): NativeGpu? = memScoped {
     wgpuAdapterGetInfo(adapter, info.ptr)
     val api = if (info.backendType == WGPUBackendType_Metal) "Metal" else "Vulkan"
     val name = "$api (${info.device.text()})"
-    val samples = if (info.adapterType == WGPUAdapterType_CPU) 1 else SAMPLES
+    val samples = wanted ?: if (info.adapterType == WGPUAdapterType_CPU) 1 else SAMPLES
     wgpuAdapterInfoFreeMembers(info.readValue())
     NativeGpu(instance, adapter, device(adapter, onError), name, samples)
 }

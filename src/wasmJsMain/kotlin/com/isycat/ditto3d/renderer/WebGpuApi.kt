@@ -169,11 +169,14 @@ internal fun samplerEntry(binding: Int, inVertexStage: Boolean): JsAny =
 internal fun textureEntry(binding: Int, inVertexStage: Boolean): JsAny =
     js("({ binding, visibility: inVertexStage ? 3 : 2, texture: { sampleType: 'float' } })")
 
+internal fun depthsEntry(binding: Int, multisampled: Boolean): JsAny =
+    js("({ binding, visibility: 2, texture: { sampleType: 'depth', multisampled } })")
+
 internal fun createBindGroupLayout(device: JsAny, label: String, entries: JsAny): JsAny =
     js("device.createBindGroupLayout({ label, entries })")
 
-internal fun createPipelineLayout(device: JsAny, label: String, layout: JsAny): JsAny =
-    js("device.createPipelineLayout({ label, bindGroupLayouts: [layout] })")
+internal fun createPipelineLayout(device: JsAny, label: String, bindGroupLayouts: JsAny): JsAny =
+    js("device.createPipelineLayout({ label, bindGroupLayouts })")
 
 /** [resource] is a sampler or a view. */
 internal fun boundResource(binding: Int, resource: JsAny): JsAny = js("({ binding, resource })")
@@ -188,14 +191,22 @@ internal fun vertexAttribute(shaderLocation: Int, offset: Int, format: String): 
 
 internal fun vertexBuffer(arrayStride: Int, attributes: JsAny): JsAny = js("({ arrayStride, attributes })")
 
-internal fun colourTarget(format: String, colourSource: String, colourTarget: String): JsAny = js(
+internal fun colourTarget(
+    format: String,
+    colourSource: String,
+    colourTarget: String,
+    alphaSource: String = "one",
+    alphaTarget: String = "one-minus-src-alpha",
+): JsAny = blendedTarget(format, colourSource, colourTarget, alphaSource, alphaTarget)
+
+private fun blendedTarget(format: String, colourSource: String, colourTarget: String, alphaSource: String, alphaTarget: String): JsAny = js(
     """({ format, blend: {
             color: { srcFactor: colourSource, dstFactor: colourTarget },
-            alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
+            alpha: { srcFactor: alphaSource, dstFactor: alphaTarget },
         } })""",
 )
 
-internal fun colourTarget(format: String): JsAny = js("({ format })")
+internal fun colourTarget(format: String, writes: Boolean): JsAny = js("({ format, writeMask: writes ? 15 : 0 })")
 
 internal fun depthState(
     format: String,
@@ -213,7 +224,7 @@ internal fun createPipeline(
     vertexEntry: String,
     vertexBuffers: JsAny,
     fragmentEntry: String,
-    target: JsAny,
+    target: JsAny?,
     topology: String,
     cullMode: String,
     depthStencil: JsAny?,
@@ -222,7 +233,7 @@ internal fun createPipeline(
     """device.createRenderPipeline({
             label, layout,
             vertex: { module, entryPoint: vertexEntry, buffers: vertexBuffers },
-            fragment: { module, entryPoint: fragmentEntry, targets: [target] },
+            fragment: { module, entryPoint: fragmentEntry, targets: target ? [target] : [] },
             primitive: { topology, cullMode },
             depthStencil: depthStencil ?? undefined,
             multisample: { count: samples },
@@ -232,28 +243,34 @@ internal fun createPipeline(
 internal fun beginPass(
     encoder: JsAny,
     label: String,
-    view: JsAny,
+    view: JsAny?,
     resolve: JsAny?,
     clears: Boolean,
+    keeps: Boolean,
     r: Float,
     g: Float,
     b: Float,
     a: Float,
     depth: JsAny?,
+    clearsDepth: Boolean,
+    keepsDepth: Boolean,
 ): JsPass = js(
     """encoder.beginRenderPass({
             label,
-            colorAttachments: [{
+            colorAttachments: view ? [{
                 view, resolveTarget: resolve ?? undefined, clearValue: [r, g, b, a],
-                loadOp: clears ? 'clear' : 'load', storeOp: resolve ? 'discard' : 'store',
-            }],
+                loadOp: clears ? 'clear' : 'load', storeOp: keeps ? 'store' : 'discard',
+            }] : [],
             depthStencilAttachment: depth
-                ? { view: depth, depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' }
+                ? {
+                    view: depth, depthClearValue: 1,
+                    depthLoadOp: clearsDepth ? 'clear' : 'load', depthStoreOp: keepsDepth ? 'store' : 'discard',
+                }
                 : undefined,
         })""",
 )
 
-internal fun bindAt(pass: JsAny, group: JsAny, offset: Int): Unit = js("pass.setBindGroup(0, group, [offset])")
+internal fun bindAt(pass: JsAny, index: Int, group: JsAny, offset: Int): Unit = js("pass.setBindGroup(index, group, [offset])")
 
 internal fun submit(queue: JsAny, commands: JsAny): Unit = js("queue.submit([commands])")
 

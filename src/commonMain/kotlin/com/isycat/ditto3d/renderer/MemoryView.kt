@@ -8,3 +8,6 @@ package com.isycat.ditto3d.renderer
 public expect class MemoryView {
     public val bytes: Long
 }
+
+/** Whether the alpha of a texel in [area] of an image is below 255. The image is [width] texels wide, with 4 bytes each. */
+internal expect fun MemoryView.isTransparent(width: Int, area: Area): Boolean

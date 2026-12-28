@@ -9,11 +9,12 @@ internal class Pipelines(private val gpu: Gpu) {
     private val samples = gpu.samples
 
     private val backdropShader = gpu.shader("backdrop", Shaders.BACKDROP)
-    private val meshShader = gpu.shader("mesh", Shaders.MESH)
+    private val meshShader = gpu.shader("mesh", samplesOf(gpu.samples) + Shaders.MESH)
     private val gridShader = gpu.shader("grid", Shaders.GRID)
     private val outlineShader = gpu.shader("outline", Shaders.OUTLINE)
     private val overlayShader = gpu.shader("overlay", Shaders.OVERLAY)
     private val bloomShader = gpu.shader("bloom", Shaders.BLOOM)
+    private val throughShader = gpu.shader("through", Shaders.THROUGH)
     private val mipShader = gpu.shader("mip", Shaders.MIP)
 
     val backdropLayout = gpu.layout("backdrop", GpuSlot.Uniforms(BACKDROP_BYTES))
@@ -29,6 +30,10 @@ internal class Pipelines(private val gpu: Gpu) {
         GpuSlot.Texture(),
         GpuSlot.Texture(),
     )
+
+    /** The depths of the last layer of transparent surfaces and of what is opaque, beside a material's own bindings. */
+    val layerLayout = gpu.layout("layer", GpuSlot.Depths, GpuSlot.Depths, after = meshLayout)
+    val throughLayout = gpu.layout("through", GpuSlot.Texture(), GpuSlot.Texture())
     val outlineLayout = gpu.layout("outline", GpuSlot.Uniforms(OUTLINE_BYTES), GpuSlot.Sampler(), GpuSlot.Texture())
     val blurLayout = gpu.layout("blur", GpuSlot.Uniforms(BLUR_BYTES), GpuSlot.Sampler(), GpuSlot.Texture())
     val bloomLayout = gpu.layout("bloom", GpuSlot.Uniforms(BLUR_BYTES), GpuSlot.Sampler(), GpuSlot.Texture(), GpuSlot.Texture())
@@ -43,6 +48,31 @@ internal class Pipelines(private val gpu: Gpu) {
 
     /** Shows what lies behind a surface, so it leaves no side out. */
     val xray = Sided(mesh("mesh xray", GpuDepth()))
+
+    /** The opaque parts of materials that let light through elsewhere. */
+    val opaqueParts = Sided { hidesBacks ->
+        mesh("opaque parts", GpuDepth(writes = true, bias = 2, slopeBias = 2f), hidesBacks, "fs_opaque_parts", GpuBlend.NONE)
+    }
+    val firstLayer = Sided { hidesBacks -> layer("first layer", "fs_first_layer", GpuDepth(writes = true), hidesBacks, colour = null) }
+    val nextLayer = Sided { hidesBacks -> layer("next layer", "fs_next_layer", GpuDepth(writes = true), hidesBacks, colour = null) }
+    val layer = Sided { hidesBacks -> layer("layer", "fs_layer", GpuDepth(test = GpuDepthTest.SAME), hidesBacks) }
+    val rest = Sided { hidesBacks -> layer("rest", "fs_rest", depth = null, hidesBacks) }
+
+    /** Only the depth of transparent surfaces, so that edges and points behind them stay hidden. */
+    val covers = Sided { hidesBacks ->
+        mesh("covers", GpuDepth(writes = true, bias = 2, slopeBias = 2f), hidesBacks, "fs_covers", GpuBlend.NONE, writesColour = false)
+    }
+    val through = gpu.pipeline(
+        GpuPipelineSpec(
+            "through",
+            throughLayout,
+            throughShader,
+            "vs_cover",
+            if (samples > 1) "fs_changed" else "fs_whole",
+            depth = UNTESTED,
+            samples = samples,
+        ),
+    )
     val grid = gpu.pipeline(
         GpuPipelineSpec(
             "grid",
@@ -122,16 +152,46 @@ internal class Pipelines(private val gpu: Gpu) {
     /** Draws a smaller level of a texture. Apps use only some of the formats, so each is made when it is needed. */
     fun mips(format: GpuFormat): GpuPipeline = mips.getOrPut(format) { mip(format) }
 
-    private fun mesh(label: String, depth: GpuDepth, hidesBacks: Boolean = false) = gpu.pipeline(
+    private fun mesh(
+        label: String,
+        depth: GpuDepth,
+        hidesBacks: Boolean = false,
+        fragmentEntry: String = "fs_main",
+        blend: GpuBlend = GpuBlend.ALPHA,
+        writesColour: Boolean = true,
+    ) = gpu.pipeline(
         GpuPipelineSpec(
             label,
             meshLayout,
             meshShader,
             "vs_main",
-            "fs_main",
+            fragmentEntry,
             VertexLayout.MESH,
             hidesBacks = hidesBacks,
-            blend = GpuBlend.ALPHA,
+            writesColour = writesColour,
+            blend = blend,
+            depth = depth,
+            samples = samples,
+        ),
+    )
+
+    private fun layer(
+        label: String,
+        fragmentEntry: String,
+        depth: GpuDepth?,
+        hidesBacks: Boolean,
+        colour: GpuFormat? = GpuFormat.BGRA8_SRGB,
+    ) = gpu.pipeline(
+        GpuPipelineSpec(
+            label,
+            layerLayout,
+            meshShader,
+            "vs_main",
+            fragmentEntry,
+            VertexLayout.MESH,
+            hidesBacks = hidesBacks,
+            colour = colour,
+            blend = if (colour == null) GpuBlend.NONE else GpuBlend.BEHIND,
             depth = depth,
             samples = samples,
         ),
@@ -169,6 +229,9 @@ internal class Pipelines(private val gpu: Gpu) {
         const val MESH_BYTES = 160
         const val OUTLINE_BYTES = 32
         const val BLUR_BYTES = 16
-        private val UNTESTED = GpuDepth(tests = false)
+        private val UNTESTED = GpuDepth(test = GpuDepthTest.NONE)
+
+        private fun samplesOf(samples: Int) =
+            "const SAMPLES: i32 = $samples;\nalias Depths = texture_depth_${if (samples > 1) "multisampled_" else ""}2d;\n"
     }
 }

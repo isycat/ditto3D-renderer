@@ -9,6 +9,9 @@ internal class Batch {
     var indexCount = 0
     var hidesBacks = false
 
+    /** Whether something behind it may show through it. */
+    var isTransparent = false
+
     /** Where its uniforms start for the main pass, and for the pass that draws what glows. */
     var uniforms = 0
     var selected = false

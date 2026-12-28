@@ -25,13 +25,15 @@ internal class Textures(private val gpu: Gpu, private val pipelines: Pipelines) 
         val entry = kept ?: create(id, GpuTextureSpec("texture", width, height, format, levels(width, height), target = true))
         val whole = Area(0, 0, width, height)
         gpu.write(entry.texture, whole, pixels)
+        entry.isTransparent = pixels.isTransparent(width, whole)
         changed(entry, pixels, listOf(whole))
     }
 
     /** Sends areas with [send] and has the GPU draw what they change in the smaller levels. */
-    fun update(id: Long, areas: List<Area>, send: (GpuTexture) -> Unit) {
+    fun update(id: Long, areas: List<Area>, isTransparent: Boolean, send: (GpuTexture) -> Unit) {
         val entry = requireNotNull(entries[id]) { "There is no texture $id" }
         send(entry.texture)
+        entry.isTransparent = entry.isTransparent || isTransparent
         areas.forEach(entry::outdate)
         outdated += entry
     }
@@ -45,6 +47,7 @@ internal class Textures(private val gpu: Gpu, private val pipelines: Pipelines) 
                 "$area reaches out of the texture"
             }
             gpu.write(entry.texture, area, pixels)
+            entry.isTransparent = entry.isTransparent || pixels.isTransparent(entry.spec.width, area)
         }
         changed(entry, pixels, some)
     }
@@ -102,6 +105,9 @@ internal class PlainTexture(val texture: GpuTexture, val red: Int, val green: In
 
 internal class TextureEntry(val texture: GpuTexture, val levels: GpuLevels?) : AutoCloseable {
     val spec: GpuTextureSpec get() = texture.spec
+
+    /** Whether a texel's alpha is below 255. An update can only make it so: finding out more would take the whole image. */
+    var isTransparent = false
     private val changed = ArrayList<Area>()
     private var largerLevels: List<GpuBindings> = emptyList()
 

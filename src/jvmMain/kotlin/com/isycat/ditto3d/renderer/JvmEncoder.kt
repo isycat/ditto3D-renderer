@@ -8,11 +8,12 @@ import java.lang.foreign.ValueLayout.JAVA_LONG
 internal class JvmEncoder(private val encoder: Long, private val queue: Long, private val offset: MemorySegment) : GpuEncoder {
     override fun pass(spec: GpuPassSpec): GpuPass = scoped {
         val colour = struct(WGPURenderPassColorAttachment_SIZE)
-        colour[WGPURenderPassColorAttachment_view] = spec.colour.wgpu
+        colour[WGPURenderPassColorAttachment_view] = spec.colour?.wgpu ?: 0L
         colour[WGPURenderPassColorAttachment_depthSlice] = WGPU_DEPTH_SLICE_UNDEFINED
         colour[WGPURenderPassColorAttachment_resolveTarget] = spec.resolve?.wgpu ?: 0L
         colour[WGPURenderPassColorAttachment_loadOp] = if (spec.clear == null) WGPULoadOp_Load else WGPULoadOp_Clear
-        colour[WGPURenderPassColorAttachment_storeOp] = if (spec.resolve == null) WGPUStoreOp_Store else WGPUStoreOp_Discard
+        colour[WGPURenderPassColorAttachment_storeOp] =
+            if (spec.resolve == null || spec.keepsColour) WGPUStoreOp_Store else WGPUStoreOp_Discard
         spec.clear?.let {
             colour[WGPURenderPassColorAttachment_clearValue + WGPUColor_r] = it[0].toDouble()
             colour[WGPURenderPassColorAttachment_clearValue + WGPUColor_g] = it[1].toDouble()
@@ -21,13 +22,13 @@ internal class JvmEncoder(private val encoder: Long, private val queue: Long, pr
         }
         val descriptor = struct(WGPURenderPassDescriptor_SIZE)
         text(descriptor, WGPURenderPassDescriptor_label, spec.label)
-        descriptor[WGPURenderPassDescriptor_colorAttachmentCount] = 1L
+        descriptor[WGPURenderPassDescriptor_colorAttachmentCount] = if (spec.colour == null) 0L else 1L
         descriptor[WGPURenderPassDescriptor_colorAttachments] = colour
         spec.depth?.let {
             val depth = struct(WGPURenderPassDepthStencilAttachment_SIZE)
             depth[WGPURenderPassDepthStencilAttachment_view] = it.wgpu
-            depth[WGPURenderPassDepthStencilAttachment_depthLoadOp] = WGPULoadOp_Clear
-            depth[WGPURenderPassDepthStencilAttachment_depthStoreOp] = WGPUStoreOp_Discard
+            depth[WGPURenderPassDepthStencilAttachment_depthLoadOp] = if (spec.clearsDepth) WGPULoadOp_Clear else WGPULoadOp_Load
+            depth[WGPURenderPassDepthStencilAttachment_depthStoreOp] = if (spec.keepsDepth) WGPUStoreOp_Store else WGPUStoreOp_Discard
             depth[WGPURenderPassDepthStencilAttachment_depthClearValue] = 1f
             descriptor[WGPURenderPassDescriptor_depthStencilAttachment] = depth
         }
@@ -61,14 +62,14 @@ internal class JvmEncoder(private val encoder: Long, private val queue: Long, pr
 internal class JvmPass(private val pass: Long, private val offset: MemorySegment) : GpuPass {
     override fun pipeline(pipeline: GpuPipeline): Unit = Wgpu.renderPassEncoderSetPipeline(pass, (pipeline as JvmPipeline).wgpu)
 
-    override fun bindings(bindings: GpuBindings, offset: Int) {
-        val group = (bindings as JvmBindings).wgpu
+    override fun bindings(bindings: GpuBindings, offset: Int, group: Int) {
+        val bound = (bindings as JvmBindings).wgpu
         if (offset == GpuPass.NO_UNIFORMS) {
-            Wgpu.renderPassEncoderSetBindGroup(pass, 0, group, 0, MemorySegment.NULL)
+            Wgpu.renderPassEncoderSetBindGroup(pass, group, bound, 0, MemorySegment.NULL)
             return
         }
         this.offset[0] = offset
-        Wgpu.renderPassEncoderSetBindGroup(pass, 0, group, 1, this.offset)
+        Wgpu.renderPassEncoderSetBindGroup(pass, group, bound, 1, this.offset)
     }
 
     override fun vertices(buffer: GpuBuffer): Unit = Wgpu.renderPassEncoderSetVertexBuffer(pass, 0, buffer.wgpu, 0, WHOLE_SIZE)

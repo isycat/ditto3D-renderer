@@ -7,6 +7,9 @@ package com.isycat.ditto3d.renderer
  */
 public expect fun Renderer.Companion.open(onError: (String) -> Unit): Renderer?
 
+/** With [samples] a pixel, or as many as suit the GPU if that is null. */
+internal expect fun Renderer.Companion.open(samples: Int?, onError: (String) -> Unit): Renderer?
+
 /** WebGPU through wgpu, which can hand pictures back to the app. */
 internal interface DesktopGpu : Gpu {
     /** Runs the callbacks of finished work. With [wait] it first waits for all work handed to the GPU. */

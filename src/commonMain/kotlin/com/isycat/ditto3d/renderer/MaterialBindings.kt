@@ -35,6 +35,7 @@ internal class MaterialBindings(
         // One tile repeats beyond the unit square, as it does while painting and baking. UDIM tiles do not.
         val sampler = if (material.columns <= 1 && material.rows <= 1) tiled else clamped
         return BoundMaterial(
+            base = baseColour,
             bindings = gpu.bindings(
                 pipelines.meshLayout,
                 GpuResource.Uniforms(buffer, Pipelines.MESH_BYTES),
@@ -72,6 +73,7 @@ internal class MaterialBindings(
 
 /** A material's bindings, and what its uniforms tell the shaders about its textures. */
 internal class BoundMaterial(
+    private val base: TextureEntry?,
     val bindings: GpuBindings,
     val baseColour: Int,
     val surfaceFlag: Int,
@@ -81,5 +83,7 @@ internal class BoundMaterial(
     val columns: Int,
     val rows: Int,
 ) {
+    /** Whether something shows through its colours. An update of the texture can change that. */
+    val isTransparent: Boolean get() = base?.isTransparent == true
     val glows: Boolean get() = emissionFlag != 0
 }

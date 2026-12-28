@@ -67,7 +67,8 @@ internal class JvmGpu(
         val descriptor = struct(WGPUTextureDescriptor_SIZE)
         text(descriptor, WGPUTextureDescriptor_label, spec.label)
         descriptor[WGPUTextureDescriptor_usage] = when {
-            spec.samples > 1 || spec.format == GpuFormat.DEPTH24 -> WGPUTextureUsage_RenderAttachment
+            spec.samples > 1 || spec.format == GpuFormat.DEPTH24 ->
+                WGPUTextureUsage_RenderAttachment or (if (spec.sampled) WGPUTextureUsage_TextureBinding else 0)
 
             else ->
                 WGPUTextureUsage_CopyDst or WGPUTextureUsage_CopySrc or
@@ -134,7 +135,7 @@ internal class JvmGpu(
         JvmSampler(Wgpu.deviceCreateSampler(device, descriptor).orFail())
     }
 
-    override fun layout(label: String, vararg slots: GpuSlot): GpuLayout = scoped {
+    override fun layout(label: String, vararg slots: GpuSlot, after: GpuLayout?): GpuLayout = scoped {
         val entries = struct(WGPUBindGroupLayoutEntry_SIZE * slots.size)
         slots.forEachIndexed { index, slot ->
             val entry = entries.asSlice(index * WGPUBindGroupLayoutEntry_SIZE, WGPUBindGroupLayoutEntry_SIZE)
@@ -157,6 +158,13 @@ internal class JvmGpu(
                     entry[WGPUBindGroupLayoutEntry_texture + WGPUTextureBindingLayout_sampleType] = WGPUTextureSampleType_Float
                     entry[WGPUBindGroupLayoutEntry_texture + WGPUTextureBindingLayout_viewDimension] = WGPUTextureViewDimension_2D
                 }
+
+                GpuSlot.Depths -> {
+                    entry[WGPUBindGroupLayoutEntry_visibility] = stages(vertexToo = false)
+                    entry[WGPUBindGroupLayoutEntry_texture + WGPUTextureBindingLayout_sampleType] = WGPUTextureSampleType_Depth
+                    entry[WGPUBindGroupLayoutEntry_texture + WGPUTextureBindingLayout_viewDimension] = WGPUTextureViewDimension_2D
+                    entry[WGPUBindGroupLayoutEntry_texture + WGPUTextureBindingLayout_multisampled] = if (samples > 1) 1 else 0
+                }
             }
         }
         val group = struct(WGPUBindGroupLayoutDescriptor_SIZE)
@@ -166,9 +174,14 @@ internal class JvmGpu(
         val groupLayout = Wgpu.deviceCreateBindGroupLayout(device, group).orFail()
         val descriptor = struct(WGPUPipelineLayoutDescriptor_SIZE)
         text(descriptor, WGPUPipelineLayoutDescriptor_label, label)
-        descriptor[WGPUPipelineLayoutDescriptor_bindGroupLayoutCount] = 1L
-        descriptor[WGPUPipelineLayoutDescriptor_bindGroupLayouts] = allocateFrom(JAVA_LONG, groupLayout)
+        val groups = listOfNotNull((after as JvmLayout?)?.group, groupLayout)
+        descriptor[WGPUPipelineLayoutDescriptor_bindGroupLayoutCount] = groups.size.toLong()
+        descriptor[WGPUPipelineLayoutDescriptor_bindGroupLayouts] = groupList(groups)
         JvmLayout(groupLayout, Wgpu.deviceCreatePipelineLayout(device, descriptor).orFail())
+    }
+
+    private fun Arena.groupList(groups: List<Long>): MemorySegment = struct(groups.size.toLong() * Long.SIZE_BYTES).also { list ->
+        groups.forEachIndexed { index, group -> list[index.toLong() * Long.SIZE_BYTES] = group }
     }
 
     private fun stages(vertexToo: Boolean) = if (vertexToo) WGPUShaderStage_Vertex or WGPUShaderStage_Fragment else WGPUShaderStage_Fragment
@@ -226,13 +239,13 @@ internal class JvmGpu(
         descriptor[WGPURenderPipelineDescriptor_multisample + WGPUMultisampleState_count] = spec.samples
         descriptor[WGPURenderPipelineDescriptor_multisample + WGPUMultisampleState_mask] = ALL_SAMPLES
         val target = struct(WGPUColorTargetState_SIZE)
-        target[WGPUColorTargetState_format] = spec.colour.wgpu
-        target[WGPUColorTargetState_writeMask] = WGPUColorWriteMask_All
+        spec.colour?.let { target[WGPUColorTargetState_format] = it.wgpu }
+        target[WGPUColorTargetState_writeMask] = if (spec.writesColour) WGPUColorWriteMask_All else WGPUColorWriteMask_None
         target[WGPUColorTargetState_blend] = blend(spec.blend)
         val fragment = struct(WGPUFragmentState_SIZE)
         fragment[WGPUFragmentState_module] = shader
         text(fragment, WGPUFragmentState_entryPoint, spec.fragmentEntry)
-        fragment[WGPUFragmentState_targetCount] = 1L
+        fragment[WGPUFragmentState_targetCount] = if (spec.colour == null) 0L else 1L
         fragment[WGPUFragmentState_targets] = target
         descriptor[WGPURenderPipelineDescriptor_fragment] = fragment
         JvmPipeline(Wgpu.deviceCreateRenderPipeline(device, descriptor).orFail())
@@ -265,7 +278,11 @@ internal class JvmGpu(
         val state = struct(WGPUDepthStencilState_SIZE)
         state[WGPUDepthStencilState_format] = GpuFormat.DEPTH24.wgpu
         state[WGPUDepthStencilState_depthWriteEnabled] = if (depth.writes) WGPUOptionalBool_True else WGPUOptionalBool_False
-        state[WGPUDepthStencilState_depthCompare] = if (depth.tests) WGPUCompareFunction_LessEqual else WGPUCompareFunction_Always
+        state[WGPUDepthStencilState_depthCompare] = when (depth.test) {
+            GpuDepthTest.NOT_FARTHER -> WGPUCompareFunction_LessEqual
+            GpuDepthTest.SAME -> WGPUCompareFunction_Equal
+            GpuDepthTest.NONE -> WGPUCompareFunction_Always
+        }
         for (face in listOf(WGPUDepthStencilState_stencilFront, WGPUDepthStencilState_stencilBack)) {
             state[face + WGPUStencilFaceState_compare] = WGPUCompareFunction_Always
             state[face + WGPUStencilFaceState_failOp] = WGPUStencilOperation_Keep
@@ -280,14 +297,18 @@ internal class JvmGpu(
     private fun Arena.blend(blend: GpuBlend): MemorySegment {
         if (blend == GpuBlend.NONE) return MemorySegment.NULL
         val state = struct(WGPUBlendState_SIZE)
-        val screen = blend == GpuBlend.SCREEN
+        val (source, target) = when (blend) {
+            GpuBlend.SCREEN -> WGPUBlendFactor_One to WGPUBlendFactor_OneMinusSrc
+            GpuBlend.BEHIND -> WGPUBlendFactor_OneMinusDstAlpha to WGPUBlendFactor_One
+            else -> WGPUBlendFactor_SrcAlpha to WGPUBlendFactor_OneMinusSrcAlpha
+        }
+        val behind = blend == GpuBlend.BEHIND
         state[WGPUBlendState_color + WGPUBlendComponent_operation] = WGPUBlendOperation_Add
-        state[WGPUBlendState_color + WGPUBlendComponent_srcFactor] = if (screen) WGPUBlendFactor_One else WGPUBlendFactor_SrcAlpha
-        state[WGPUBlendState_color + WGPUBlendComponent_dstFactor] =
-            if (screen) WGPUBlendFactor_OneMinusSrc else WGPUBlendFactor_OneMinusSrcAlpha
+        state[WGPUBlendState_color + WGPUBlendComponent_srcFactor] = source
+        state[WGPUBlendState_color + WGPUBlendComponent_dstFactor] = target
         state[WGPUBlendState_alpha + WGPUBlendComponent_operation] = WGPUBlendOperation_Add
-        state[WGPUBlendState_alpha + WGPUBlendComponent_srcFactor] = WGPUBlendFactor_One
-        state[WGPUBlendState_alpha + WGPUBlendComponent_dstFactor] = WGPUBlendFactor_OneMinusSrcAlpha
+        state[WGPUBlendState_alpha + WGPUBlendComponent_srcFactor] = if (behind) source else WGPUBlendFactor_One
+        state[WGPUBlendState_alpha + WGPUBlendComponent_dstFactor] = if (behind) target else WGPUBlendFactor_OneMinusSrcAlpha
         return state
     }
 

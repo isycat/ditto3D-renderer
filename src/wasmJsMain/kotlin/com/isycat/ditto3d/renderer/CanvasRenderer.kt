@@ -8,7 +8,7 @@ public suspend fun Renderer.Companion.open(smooth: Boolean = true): Renderer? = 
 
 /** Like [Renderer.updateTexture] with only the texels of [areas], one area after the other without gaps. */
 public fun Renderer.updateTexture(id: Long, areas: List<Area>, texels: MemoryView): Unit =
-    textures.update(id, areas) { (gpu as WebGpu).writePacked(it, areas, texels) }
+    textures.update(id, areas, texels.isTransparent()) { (gpu as WebGpu).writePacked(it, areas, texels) }
 
 /** Waits until the GPU has drawn everything so far. */
 public suspend fun Renderer.finish() {
