@@ -50,6 +50,32 @@ class FrameReaderTest {
         }
     }
 
+    /** Every picture must be the frame that [FrameReader.delivered] names, also when the reader had to wait for the GPU. */
+    @Test
+    fun itSaysWhichFrameWasDelivered() = withSquare { reader ->
+        fun frame(number: Long) = flatFrame(scale = 1f - number * 0.02f)
+        val expected = HashMap<Long, Picture>()
+        val pictures = ArrayList<Pair<Long, Picture>>()
+        fun note(deliver: (PixelTarget) -> Boolean) {
+            val picture = Picture(64, 64)
+            picture.target { if (deliver(it)) pictures += reader.delivered to picture }
+        }
+        assertEquals(0, reader.started)
+        assertEquals(0, reader.delivered)
+        for (number in 1L..20L) {
+            note { reader.renderPipelined(frame(number), draws, Overlays(), it) }
+            assertEquals(number, reader.started)
+            if (number % 3 == 0L) note(reader::takeReady)
+        }
+        note(reader::flush)
+        assertEquals(20, reader.delivered)
+        val numbers = pictures.map { it.first }
+        assertEquals(numbers.distinct().sorted(), numbers, "each frame comes once, and later ones later")
+        for (number in numbers) expected[number] = reader.picture(frame(number), draws)
+        assertEquals(reader.started, reader.delivered, "a frame that is waited for is there at once")
+        for ((number, picture) in pictures) assertEquals(0, picture.differenceTo(expected.getValue(number)), "frame $number")
+    }
+
     private fun withSquare(test: (FrameReader) -> Unit) = withRenderer { renderer ->
         square(size = 0.5f).data { renderer.setMesh(1, it) }
         FrameReader(renderer).use(test)

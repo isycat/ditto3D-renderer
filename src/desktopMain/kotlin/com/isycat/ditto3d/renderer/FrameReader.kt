@@ -13,7 +13,17 @@ public class FrameReader(private val renderer: Renderer) : AutoCloseable {
     private val gpu = renderer.gpu as DesktopGpu
     private var picture: GpuTexture? = null
     private var copies: List<PictureCopy> = emptyList()
-    private var frames = 0L
+
+    /** The number of the frame that drawing last started for, from 1 on. */
+    public var started: Long = 0
+        private set
+
+    /**
+     * The number of the frame that was last copied into a target, or 0 before the first. While frames are pipelined, it is
+     * behind [started]. An app that draws over the picture needs it to know which camera that picture was drawn with.
+     */
+    public var delivered: Long = 0
+        private set
 
     /** How often drawing had to wait because the GPU was two frames behind. */
     public var waits: Long = 0
@@ -84,7 +94,7 @@ public class FrameReader(private val renderer: Renderer) : AutoCloseable {
     private fun submit(frame: Frame, draws: List<MeshDraw>, overlays: Overlays, copy: PictureCopy) {
         val picture = checkNotNull(picture)
         renderer.draw(frame, draws, overlays, picture.view) { copy.record(it, picture) }
-        copy.start(++frames)
+        copy.start(++started)
     }
 
     private fun moveNewest(target: PixelTarget): Boolean {
@@ -96,6 +106,7 @@ public class FrameReader(private val renderer: Renderer) : AutoCloseable {
 
     private fun PictureCopy.deliverTo(target: PixelTarget) {
         copyTime = measureTime { moveTo(target) }
+        delivered = frame
     }
 
     private fun closePicture() {
