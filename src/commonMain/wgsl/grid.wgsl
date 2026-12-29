@@ -45,7 +45,8 @@ fn grid_ring_alpha(pos: vec2<f32>, fw: vec2<f32>, step_size: f32, ring_fade: f32
     let major_dist = abs(fract(pos / major_step + vec2<f32>(0.5)) - vec2<f32>(0.5)) * major_step;
     let cov_minor = clamp(max(1.0 - minor_dist.x / (fw.x * 1.15), 1.0 - minor_dist.y / (fw.y * 1.15)), 0.0, 1.0);
     let cov_major = clamp(max(1.0 - major_dist.x / (fw.x * 1.35), 1.0 - major_dist.y / (fw.y * 1.35)), 0.0, 1.0);
-    return max(cov_minor * 0.16 * aa * ring_fade, cov_major * 0.32 * aa * ring_fade);
+    let opacity = u_grid.line_color.a;
+    return max(cov_minor * opacity * (0.5 + 0.5 * opacity), cov_major * opacity) * aa * ring_fade;
 }
 
 @fragment
@@ -80,8 +81,8 @@ fn fs_main(in: VsOut) -> FsOut {
 
     let cov_x = clamp(1.0 - abs(world_pos.z) / (fw.y * 1.55), 0.0, 1.0);
     let cov_z = clamp(1.0 - abs(world_pos.x) / (fw.x * 1.55), 0.0, 1.0);
-    let a_x = cov_x * 0.85 * strength;
-    let a_z = cov_z * 0.85 * strength;
+    let a_x = cov_x * u_grid.axis_x_color.a * strength;
+    let a_z = cov_z * u_grid.axis_z_color.a * strength;
     if (a_x > alpha) {
         col = u_grid.axis_x_color.rgb;
         alpha = a_x;

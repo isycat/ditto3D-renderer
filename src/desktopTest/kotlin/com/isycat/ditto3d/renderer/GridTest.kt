@@ -49,6 +49,19 @@ class GridTest {
     }
 
     @Test
+    fun theAlphaOfTheColoursIsHowStrongTheLinesAre() = withRenderer { renderer ->
+        FrameReader(renderer).use { reader ->
+            val look = Grid(1f, 1e6f, ONE, floatArrayOf(0f, 0f), RED.withAlpha(0.2f), GREEN.withAlpha(0.5f), BLUE)
+            // A pixel's middle is half a pixel from a line's, so it gets 0.63 of a strong line, 0.57 of a thin one and 0.68 of an axis.
+            val picture = reader.picture(fromAbove(look, reach = 8f), emptyList())
+            fun red(x: Float) = (-2..2).maxOf { picture.pixel(((x / 8f + 1) * SIZE / 2).toInt() + it, SIZE / 2 + 80)[0] }
+            assertEquals(0.63 * 0.2 * 255, red(5f).toDouble(), 2.0, "every fifth line")
+            assertEquals(0.57 * 0.12 * 255, red(2f).toDouble(), 2.0, "the lines between")
+            assertEquals(0.68 * 0.5 * 255, picture.axisX(2.5f, 8f).toDouble(), 2.0, "an axis")
+        }
+    }
+
+    @Test
     fun aGridWithoutOpacityLeavesTheLightAlone() = withRenderer { renderer ->
         FrameReader(renderer).use { reader ->
             val none = Grid(1f, 40f, ONE, floatArrayOf(0f, 0f), RED.withAlpha(0f), GREEN, BLUE)

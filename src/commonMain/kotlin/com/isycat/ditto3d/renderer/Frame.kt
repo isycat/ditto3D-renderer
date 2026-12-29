@@ -58,7 +58,7 @@ public class Grid(
     public val halfSize: FloatArray,
     /** Its middle along X and Z. */
     public val centre: FloatArray,
-    /** With an alpha of 0 there is no grid. */
+    /** The alpha is how strong every fifth line is. Those between are fainter, unless it is 1. At 0 there is no grid. */
     public val lines: FloatArray,
     public val axisX: FloatArray,
     public val axisZ: FloatArray,
