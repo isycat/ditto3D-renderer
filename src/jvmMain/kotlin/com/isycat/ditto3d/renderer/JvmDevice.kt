@@ -66,9 +66,11 @@ private fun Arena.device(adapter: Long, onError: (String) -> Unit, memory: Arena
         Long::class.java,
         Long::class.java,
     )
-    val callback = MethodHandles.lookup().bind(ErrorCallback(onError), "told", told)
-    descriptor[WGPUDeviceDescriptor_uncapturedErrorCallbackInfo + WGPUUncapturedErrorCallbackInfo_callback] =
-        Wgpu.callback(callback, Wgpu.ERROR_CALLBACK, memory)
+    // Both kinds of callback are given the same: the device, a number for the kind, and the message.
+    val callback = Wgpu.callback(MethodHandles.lookup().bind(ErrorCallback(onError), "told", told), Wgpu.ERROR_CALLBACK, memory)
+    descriptor[WGPUDeviceDescriptor_uncapturedErrorCallbackInfo + WGPUUncapturedErrorCallbackInfo_callback] = callback
+    descriptor[WGPUDeviceDescriptor_deviceLostCallbackInfo + WGPUDeviceLostCallbackInfo_mode] = WGPUCallbackMode_AllowSpontaneous
+    descriptor[WGPUDeviceDescriptor_deviceLostCallbackInfo + WGPUDeviceLostCallbackInfo_callback] = callback
     val answer = Answer()
     Wgpu.adapterRequestDevice(adapter, descriptor, request(answer))
     check(answer.status == WGPURequestDeviceStatus_Success) { "The GPU cannot be used: ${answer.message}" }

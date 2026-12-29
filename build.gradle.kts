@@ -24,16 +24,17 @@ version = providers.gradleProperty("publishVersion").getOrElse("0.1.0-SNAPSHOT")
 
 val wgpuDir = layout.buildDirectory.dir("wgpu-native")
 val wgpuTools = layout.projectDirectory.dir("tools/wgpu-native")
+val wgpuPatches = wgpuTools.asFileTree.matching { include("*.patch") }
 
 val wgpuSource by tasks.registering {
     description = "Fetches wgpu-native at the pinned release and applies tools/wgpu-native to it."
     val release = libs.versions.wgpu.native.get()
     val source = wgpuDir.map { it.dir("source") }
-    val patch = wgpuTools.file("bindings-made-ahead.patch").asFile
+    val patches = wgpuPatches.files.sorted()
     val bindings = wgpuTools.file("bindings.rs").asFile
     val commands = objects.newInstance<Commands>().exec
     inputs.property("release", release)
-    inputs.files(patch, bindings)
+    inputs.files(patches, bindings)
     outputs.dir(source)
     doLast {
         val dir = source.get().asFile
@@ -46,7 +47,7 @@ val wgpuSource by tasks.registering {
         }
         commands.exec {
             workingDir(dir)
-            commandLine("git", "apply", "--ignore-whitespace", patch.path)
+            commandLine(listOf("git", "apply", "--ignore-whitespace") + patches.map { it.path })
         }
         bindings.copyTo(dir.resolve("ffi/bindings.rs"), overwrite = true)
     }
@@ -202,7 +203,7 @@ fun buildWgpu(name: String, gpu: NativeGpu, file: Provider<RegularFile>, isShare
     rustTarget = gpu.rustTarget
     features = gpu.features
     shared = isShared
-    changes.from(wgpuTools.file("bindings-made-ahead.patch"), wgpuTools.file("bindings.rs"))
+    changes.from(wgpuPatches, wgpuTools.file("bindings.rs"))
     source = wgpuDir.map { it.dir("source") }
     cargoTarget = wgpuDir.map { it.dir("target") }
     library = file

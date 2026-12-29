@@ -61,7 +61,13 @@ private fun device(adapter: WGPUAdapter, onError: (String) -> Unit): WGPUDevice 
     wgpuAdapterGetLimits(adapter, limits.ptr)
     val descriptor = alloc<WGPUDeviceDescriptor>()
     descriptor.requiredLimits = limits.ptr
-    descriptor.uncapturedErrorCallbackInfo.userdata1 = StableRef.create(onError).asCPointer()
+    val told = StableRef.create(onError).asCPointer()
+    descriptor.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous
+    descriptor.deviceLostCallbackInfo.userdata1 = told
+    descriptor.deviceLostCallbackInfo.callback = staticCFunction { _, _, message, userData, _ ->
+        message.useContents { text() }.let { userData!!.asStableRef<(String) -> Unit>().get()(it) }
+    }
+    descriptor.uncapturedErrorCallbackInfo.userdata1 = told
     descriptor.uncapturedErrorCallbackInfo.callback = staticCFunction { _, _, message, userData, _ ->
         message.useContents { text() }.let { userData!!.asStableRef<(String) -> Unit>().get()(it) }
     }

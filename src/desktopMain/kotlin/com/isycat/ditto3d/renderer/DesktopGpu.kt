@@ -3,7 +3,9 @@ package com.isycat.ditto3d.renderer
 /**
  * A renderer on the fastest GPU, or null if there is no Vulkan or Metal to draw with.
  *
- * [onError] is told what WebGPU rejects while the renderer is used, on any thread.
+ * [onError] is told what WebGPU rejects while the renderer is used, on any thread, and when the GPU is lost, as after a
+ * driver's restart. Pictures can be wrong or missing from then on: close the renderer, open another and give it everything
+ * again.
  */
 public expect fun Renderer.Companion.open(onError: (String) -> Unit): Renderer?
 
