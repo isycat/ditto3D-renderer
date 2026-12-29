@@ -28,7 +28,7 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
 
     fun paint(encoder: GpuEncoder, frame: Frame, draws: List<MeshDraw>, overlays: Overlays, picture: GpuView) {
         val targets = targets(frame)
-        frame.grid?.spots?.let(spots::update)
+        frame.shownGrid?.spots?.let(spots::update)
         startUniforms(draws)
         val setup = Setup(
             targets,
@@ -100,7 +100,7 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
     }
 
     private fun GpuPass.drawGrid(frame: Frame, setup: Setup) {
-        if (frame.grid != null) cover(pipelines.grid, setup.fixed.grid, setup.blocks.grid)
+        if (frame.shownGrid != null) cover(pipelines.grid, setup.fixed.grid, setup.blocks.grid)
     }
 
     /** What lies over the meshes. */
@@ -306,10 +306,11 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
         init {
             uniforms.put(frame.background.top)
             uniforms.put(frame.background.bottom)
-            uniforms.putGlow(frame.background.glow, targets.width, targets.height)
+            uniforms.putGlow(frame.background.glow, targets.width, targets.height, frame.shownGrid != null)
+            frame.shownGrid?.let { uniforms.putGround(frame.camera, it, spots.map) }
         }
 
-        val grid = frame.grid?.let { uniforms.gridBlock(frame.camera, it, spots.map) } ?: 0
+        val grid = frame.shownGrid?.let { uniforms.gridBlock(frame.camera, it, spots.map) } ?: 0
         val outline = uniforms.block()
 
         init {
@@ -323,7 +324,12 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
 
     private inner class FixedBindings : AutoCloseable {
         private val buffer = checkNotNull(uniforms.buffer)
-        val backdrop = gpu.bindings(pipelines.backdropLayout, GpuResource.Uniforms(buffer, Pipelines.BACKDROP_BYTES))
+        val backdrop = gpu.bindings(
+            pipelines.backdropLayout,
+            GpuResource.Uniforms(buffer, Pipelines.BACKDROP_BYTES),
+            clampedSampler,
+            spots.view,
+        )
         val grid = gpu.bindings(
             pipelines.gridLayout,
             GpuResource.Uniforms(buffer, Pipelines.GRID_BYTES),
@@ -409,6 +415,8 @@ internal class FramePainter(private val gpu: Gpu, private val pipelines: Pipelin
     }
 }
 
+private val Frame.shownGrid: Grid? get() = grid?.takeIf { it.lines[3] > 0f }
+
 private fun Uniforms.meshBlock(frame: Frame, material: BoundMaterial, opacity: Float): Int {
     val offset = block()
     val camera = frame.camera
@@ -422,7 +430,7 @@ private fun Uniforms.meshBlock(frame: Frame, material: BoundMaterial, opacity: F
     return offset
 }
 
-private fun Uniforms.putGlow(glow: Glow?, width: Int, height: Int) {
+private fun Uniforms.putGlow(glow: Glow?, width: Int, height: Int, hasGrid: Boolean) {
     if (glow == null) {
         repeat(2) { put(0f, 0f, 0f, 0f) }
         return
@@ -431,24 +439,28 @@ private fun Uniforms.putGlow(glow: Glow?, width: Int, height: Int) {
     val y = glow.centre[1] * height
     val farthest = hypot(maxOf(x, width - x), maxOf(y, height - y))
     put(glow.colour[0], glow.colour[1], glow.colour[2], 1f)
-    put(x, y, 1f / (glow.reach * farthest), 0f)
+    put(x, y, 1f / (glow.reach * farthest), if (hasGrid) 1f else 0f)
 }
 
 private fun Uniforms.gridBlock(camera: Camera, grid: Grid, map: SpotMap): Int {
     val offset = block()
-    val view = camera.viewDirection
     put(camera.viewProjection)
+    putGround(camera, grid, map)
+    put(grid.lines)
+    put(grid.axisX)
+    put(grid.axisZ)
+    return offset
+}
+
+private fun Uniforms.putGround(camera: Camera, grid: Grid, map: SpotMap) {
+    val view = camera.viewDirection
     put(camera.position, if (camera.orthographic) 1f else 0f)
     put(-view[0], -view[1], -view[2], camera.distance)
     put(camera.right, grid.step.coerceAtLeast(1e-4f))
     put(camera.up, grid.fadeRadius.coerceAtLeast(1e-3f))
     put(grid.halfSize)
     put(grid.centre)
-    put(grid.lines)
-    put(grid.axisX)
-    put(grid.axisZ)
     if (grid.spots == null) put(0f, 0f, 0f, 0f) else put(map.left, map.top, map.texel, 1f)
-    return offset
 }
 
 private fun Uniforms.overlayBlock(frame: Frame, bias: Float): Int {

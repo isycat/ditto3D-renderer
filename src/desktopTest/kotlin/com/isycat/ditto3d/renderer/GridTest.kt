@@ -48,11 +48,37 @@ class GridTest {
         }
     }
 
+    @Test
+    fun aGridWithoutOpacityLeavesTheLightAlone() = withRenderer { renderer ->
+        FrameReader(renderer).use { reader ->
+            val none = Grid(1f, 40f, ONE, floatArrayOf(0f, 0f), RED.withAlpha(0f), GREEN, BLUE)
+            val without = reader.picture(fromAbove(null, light = LIGHT), emptyList())
+            assertEquals(0, reader.picture(fromAbove(none, light = LIGHT), emptyList()).differenceTo(without))
+        }
+    }
+
+    @Test
+    fun theLightBehindTheGridFadesAwayWhereTheGridShows() = withRenderer { renderer ->
+        FrameReader(renderer).use { reader ->
+            // Lines this far apart leave the ground between them bare. The grid is whole up to 14 from its middle.
+            val grid = spots(1f, 24f, 0f, 28f, step = 1000f)
+            val lit = reader.picture(fromAbove(null, light = LIGHT), emptyList())
+            val picture = reader.picture(fromAbove(grid, light = LIGHT), emptyList())
+            fun Picture.at(x: Float) = pixel(((x / REACH + 1) * SIZE / 2).toInt(), SIZE / 2 + 4)[1]
+            assertTrue(lit.at(24f) > 100)
+            assertEquals(0, picture.at(24f), "the grid is whole here")
+            assertTrue(picture.at(44f) in 1 until lit.at(44f), "the grid fades here")
+            assertEquals(lit.at(-8f), picture.at(-8f), "there is no grid here")
+        }
+    }
+
+    private fun FloatArray.withAlpha(alpha: Float) = floatArrayOf(this[0], this[1], this[2], alpha)
+
     private fun spots(fadeRadius: Float, vararg circles: Float, step: Float = 1f) =
         Grid(step, fadeRadius, ONE, floatArrayOf(0f, 0f), RED, GREEN, BLUE, GridSpots(circles))
 
     /** Looks down at the ground up to [reach] from the origin, with X to the right. */
-    private fun fromAbove(grid: Grid, reach: Float = REACH) = Frame(
+    private fun fromAbove(grid: Grid?, reach: Float = REACH, light: Glow? = null) = Frame(
         SIZE,
         SIZE,
         Camera(
@@ -64,7 +90,7 @@ class GridTest {
             distance = reach,
             orthographic = true,
         ),
-        Background(floatArrayOf(0f, 0f, 0f, 1f), floatArrayOf(0f, 0f, 0f, 1f)),
+        Background(floatArrayOf(0f, 0f, 0f, 1f), floatArrayOf(0f, 0f, 0f, 1f), light),
         grid,
     )
 
@@ -77,6 +103,7 @@ class GridTest {
     private companion object {
         const val SIZE = 512
         const val REACH = 48f
+        val LIGHT = Glow(floatArrayOf(1f, 1f, 1f, 1f), floatArrayOf(0.5f, 0.5f), 1.5f)
         val ONE = floatArrayOf(1f, 1f)
         val RED = floatArrayOf(1f, 0f, 0f, 1f)
         val GREEN = floatArrayOf(0f, 1f, 0f, 1f)

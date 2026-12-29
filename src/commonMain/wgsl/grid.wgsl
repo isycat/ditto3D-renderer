@@ -1,23 +1,14 @@
 struct GridUniforms {
     view_proj: mat4x4<f32>,
-    eye_ortho: vec4<f32>,
-    fwd_distance: vec4<f32>,
-    right_minor_step: vec4<f32>,
-    up_fade_radius: vec4<f32>,
-    // xy = half_size, zw = center_xz
-    half_size_center_xz: vec4<f32>,
+    ground: Ground,
     line_color: vec4<f32>,
     axis_x_color: vec4<f32>,
     axis_z_color: vec4<f32>,
-    // xy = where the spots' texels start, z = how wide one is, w = whether there are spots
-    spots: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> u_grid: GridUniforms;
 @group(0) @binding(1) var u_spots_sampler: sampler;
 @group(0) @binding(2) var u_spots: texture_2d<f32>;
-
-const SPOTS_SIZE: f32 = 128.0;
 
 struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -57,34 +48,15 @@ fn grid_ring_alpha(pos: vec2<f32>, fw: vec2<f32>, step_size: f32, ring_fade: f32
     return max(cov_minor * 0.16 * aa * ring_fade, cov_major * 0.32 * aa * ring_fade);
 }
 
-// The spots lie still on the ground and keep their size, wherever the camera is.
-fn spots_strength(pos: vec2<f32>) -> f32 {
-    let uv = (pos - u_grid.spots.xy) / (u_grid.spots.z * SPOTS_SIZE);
-    return smoothstep(0.0, 0.5, textureSampleLevel(u_spots, u_spots_sampler, uv, 0.0).r);
-}
-
 @fragment
 fn fs_main(in: VsOut) -> FsOut {
-    let ortho = u_grid.eye_ortho.w > 0.5;
-    let eye = u_grid.eye_ortho.xyz;
-    let fwd = u_grid.fwd_distance.xyz;
-    let dist = u_grid.fwd_distance.w;
-    let right = u_grid.right_minor_step.xyz;
-    let minor_step = u_grid.right_minor_step.w;
-    let up = u_grid.up_fade_radius.xyz;
-    let fade_radius = u_grid.up_fade_radius.w;
-    let half_size = u_grid.half_size_center_xz.xy;
-    let center_xz = u_grid.half_size_center_xz.zw;
-
-    let s = in.ndc * half_size;
-    let ro = select(eye, eye + right * (s.x * dist) + up * (s.y * dist), ortho);
-    let rd = select(fwd + right * s.x + up * s.y, fwd, ortho);
-    let safe_rdy = select(rd.y, 1.0, abs(rd.y) < 1e-5);
-    let t = -ro.y / safe_rdy;
-    let world_pos = ro + rd * max(t, 0.0);
+    let minor_step = u_grid.ground.right_minor_step.w;
+    let sight = sight_of(u_grid.ground, in.ndc);
+    let t = way_to_ground(sight);
+    let world_pos = sight.start + sight.direction * max(t, 0.0);
     let fw = max(fwidth(world_pos.xz), vec2<f32>(1e-5));
 
-    if (abs(rd.y) < 1e-5 || t <= 0.0) {
+    if (t <= 0.0) {
         discard;
     }
 
@@ -95,13 +67,7 @@ fn fs_main(in: VsOut) -> FsOut {
     let ndc_z = clip.z / clip.w;
     let depth = clamp(ndc_z * 0.5 + 0.5, 0.0, 1.0);
 
-    var strength: f32;
-    if (u_grid.spots.w > 0.5) {
-        strength = spots_strength(world_pos.xz);
-    } else {
-        let d_xz = (world_pos.xz - center_xz) / fade_radius;
-        strength = 1.0 - dot(d_xz, d_xz);
-    }
+    let strength = grid_strength(u_grid.ground, world_pos.xz, u_spots, u_spots_sampler);
     if (strength < 0.01) {
         discard;
     }

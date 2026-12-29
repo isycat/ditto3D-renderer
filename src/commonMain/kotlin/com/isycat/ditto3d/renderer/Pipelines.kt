@@ -8,16 +8,16 @@ internal class Sided(val both: GpuPipeline, val front: GpuPipeline = both) {
 internal class Pipelines(private val gpu: Gpu) {
     private val samples = gpu.samples
 
-    private val backdropShader = gpu.shader("backdrop", Shaders.BACKDROP)
+    private val backdropShader = gpu.shader("backdrop", Shaders.GROUND + Shaders.BACKDROP)
     private val meshShader = gpu.shader("mesh", samplesOf(gpu.samples) + Shaders.MESH)
-    private val gridShader = gpu.shader("grid", Shaders.GRID)
+    private val gridShader = gpu.shader("grid", Shaders.GROUND + Shaders.GRID)
     private val outlineShader = gpu.shader("outline", Shaders.OUTLINE)
     private val overlayShader = gpu.shader("overlay", Shaders.OVERLAY)
     private val bloomShader = gpu.shader("bloom", Shaders.BLOOM)
     private val throughShader = gpu.shader("through", Shaders.THROUGH + Shaders.SHINE)
     private val mipShader = gpu.shader("mip", Shaders.MIP)
 
-    val backdropLayout = gpu.layout("backdrop", GpuSlot.Uniforms(BACKDROP_BYTES))
+    val backdropLayout = gpu.layout("backdrop", GpuSlot.Uniforms(BACKDROP_BYTES), GpuSlot.Sampler(), GpuSlot.Texture())
     val gridLayout = gpu.layout("grid", GpuSlot.Uniforms(GRID_BYTES), GpuSlot.Sampler(), GpuSlot.Texture())
     val overlayLayout = gpu.layout("overlay", GpuSlot.Uniforms(OVERLAY_BYTES))
     val meshLayout = gpu.layout(
@@ -229,7 +229,7 @@ internal class Pipelines(private val gpu: Gpu) {
         gpu.pipeline(GpuPipelineSpec("mip $format", mipLayout, mipShader, "vs_main", "fs_main", colour = format))
 
     companion object {
-        const val BACKDROP_BYTES = 64
+        const val BACKDROP_BYTES = 160
         const val GRID_BYTES = 208
         const val OVERLAY_BYTES = 96
         const val MESH_BYTES = 160

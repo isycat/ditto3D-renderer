@@ -6,7 +6,7 @@ public class Frame(
     public val height: Int,
     public val camera: Camera,
     public val background: Background,
-    /** The ground grid, or null for none. */
+    /** The ground grid, or null for none. The [Glow] of the [background] makes room for it. */
     public val grid: Grid? = null,
     /** The colour of the line around selected meshes. */
     public val outline: FloatArray = floatArrayOf(1f, 1f, 1f, 1f),
@@ -58,6 +58,7 @@ public class Grid(
     public val halfSize: FloatArray,
     /** Its middle along X and Z. */
     public val centre: FloatArray,
+    /** With an alpha of 0 there is no grid. */
     public val lines: FloatArray,
     public val axisX: FloatArray,
     public val axisZ: FloatArray,
