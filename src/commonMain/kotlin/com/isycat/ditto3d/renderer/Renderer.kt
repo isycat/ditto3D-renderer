@@ -26,6 +26,8 @@ public class Renderer internal constructor(internal val gpu: Gpu) : AutoCloseabl
     /** How often the grid's spots were worked out anew, and not kept from the frame before. */
     internal val gridSpotUpdates: Int get() = painter.gridSpotUpdates
 
+    private var isClosed = false
+
     init {
         val encoder = gpu.encoder()
         textures.drawPlain(encoder)
@@ -71,7 +73,10 @@ public class Renderer internal constructor(internal val gpu: Gpu) : AutoCloseabl
         encoder.submit()
     }
 
+    /** Gives back everything on the GPU, and the GPU itself. Closing it again does nothing. */
     override fun close() {
+        if (isClosed) return
+        isClosed = true
         painter.close()
         textures.close()
         meshes.close()

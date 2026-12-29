@@ -38,7 +38,14 @@ private fun Arena.gpu(wanted: Int?, onError: (String) -> Unit): JvmGpu? {
     val samples = wanted ?: if (info.get(JAVA_INT, WGPUAdapterInfo_adapterType) == WGPUAdapterType_CPU) 1 else SAMPLES
     Wgpu.adapterInfoFreeMembers(info)
     val memory = Arena.ofShared()
-    return JvmGpu(instance, adapter, device(adapter, onError, memory), name, samples, memory)
+    val answer = device(adapter, onError, memory)
+    if (answer.status != WGPURequestDeviceStatus_Success) {
+        Wgpu.adapterRelease(adapter)
+        Wgpu.instanceRelease(instance)
+        memory.close()
+        error("The GPU cannot be used: ${answer.message}")
+    }
+    return JvmGpu(instance, adapter, answer.value, name, samples, memory)
 }
 
 private fun Arena.adapter(instance: Long, onProcessor: Boolean): Long? {
@@ -53,7 +60,7 @@ private fun Arena.adapter(instance: Long, onProcessor: Boolean): Long? {
 }
 
 /** [memory] stays open for as long as the device is used, because wgpu may report an error at any time. */
-private fun Arena.device(adapter: Long, onError: (String) -> Unit, memory: Arena): Long {
+private fun Arena.device(adapter: Long, onError: (String) -> Unit, memory: Arena): Answer {
     val limits = struct(WGPULimits_SIZE)
     Wgpu.adapterGetLimits(adapter, limits)
     val descriptor = struct(WGPUDeviceDescriptor_SIZE)
@@ -73,8 +80,7 @@ private fun Arena.device(adapter: Long, onError: (String) -> Unit, memory: Arena
     descriptor[WGPUDeviceDescriptor_deviceLostCallbackInfo + WGPUDeviceLostCallbackInfo_callback] = callback
     val answer = Answer()
     Wgpu.adapterRequestDevice(adapter, descriptor, request(answer))
-    check(answer.status == WGPURequestDeviceStatus_Success) { "The GPU cannot be used: ${answer.message}" }
-    return answer.value
+    return answer
 }
 
 /** A callback info that hands the result of a request to [answer]. wgpu calls it before the request returns. */

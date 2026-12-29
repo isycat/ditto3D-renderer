@@ -4,6 +4,7 @@ import com.isycat.ditto3d.renderer.wgpu.*
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.MemScope
+import kotlinx.cinterop.StableRef
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
@@ -19,13 +20,18 @@ import kotlinx.cinterop.usePinned
 
 /** WebGPU through wgpu, on Vulkan or Metal. */
 internal class NativeGpu(
-    private val instance: WGPUInstance,
+    val instance: WGPUInstance,
     private val adapter: WGPUAdapter,
     val device: WGPUDevice,
     override val name: String,
     override val samples: Int,
+    /** What wgpu tells errors to. It is let go of last. */
+    private val onError: StableRef<(String) -> Unit>,
 ) : DesktopGpu {
     private val queue = checkNotNull(wgpuDeviceGetQueue(device))
+
+    /** Releases what lasts until [close]. A single one of wgpu's objects that is left keeps the whole device in memory. */
+    private val releases = ArrayList<() -> Unit>()
 
     private val threads = RowThreads()
 
@@ -128,7 +134,9 @@ internal class NativeGpu(
         descriptor.mipmapFilter = WGPUMipmapFilterMode_Linear
         descriptor.lodMaxClamp = 32f
         descriptor.maxAnisotropy = anisotropy.convert()
-        NativeSampler(checkNotNull(wgpuDeviceCreateSampler(device, descriptor.ptr)))
+        val sampler = checkNotNull(wgpuDeviceCreateSampler(device, descriptor.ptr))
+        releases += { wgpuSamplerRelease(sampler) }
+        NativeSampler(sampler)
     }
 
     override fun layout(label: String, vararg slots: GpuSlot, after: GpuLayout?): GpuLayout = memScoped {
@@ -168,12 +176,15 @@ internal class NativeGpu(
         group.entryCount = slots.size.convert()
         group.entries = entries
         val groupLayout = checkNotNull(wgpuDeviceCreateBindGroupLayout(device, group.ptr))
+        releases += { wgpuBindGroupLayoutRelease(groupLayout) }
         val descriptor = alloc<WGPUPipelineLayoutDescriptor>()
         text(descriptor.label, label)
         val groups = listOfNotNull((after as NativeLayout?)?.group, groupLayout)
         descriptor.bindGroupLayoutCount = groups.size.convert()
         descriptor.bindGroupLayouts = allocArrayOf(groups)
-        NativeLayout(groupLayout, checkNotNull(wgpuDeviceCreatePipelineLayout(device, descriptor.ptr)))
+        val pipelineLayout = checkNotNull(wgpuDeviceCreatePipelineLayout(device, descriptor.ptr))
+        releases += { wgpuPipelineLayoutRelease(pipelineLayout) }
+        NativeLayout(groupLayout, pipelineLayout)
     }
 
     private fun stages(vertexToo: Boolean) = if (vertexToo) WGPUShaderStage_Vertex or WGPUShaderStage_Fragment else WGPUShaderStage_Fragment
@@ -208,7 +219,9 @@ internal class NativeGpu(
         val descriptor = alloc<WGPUShaderModuleDescriptor>()
         text(descriptor.label, label)
         descriptor.nextInChain = source.chain.ptr
-        NativeShader(checkNotNull(wgpuDeviceCreateShaderModule(device, descriptor.ptr)))
+        val shader = checkNotNull(wgpuDeviceCreateShaderModule(device, descriptor.ptr))
+        releases += { wgpuShaderModuleRelease(shader) }
+        NativeShader(shader)
     }
 
     override fun pipeline(spec: GpuPipelineSpec): GpuPipeline = memScoped {
@@ -238,7 +251,9 @@ internal class NativeGpu(
         fragment.targetCount = if (spec.colour == null) 0u else 1u
         fragment.targets = target.ptr
         descriptor.fragment = fragment.ptr
-        NativePipeline(checkNotNull(wgpuDeviceCreateRenderPipeline(device, descriptor.ptr)))
+        val pipeline = checkNotNull(wgpuDeviceCreateRenderPipeline(device, descriptor.ptr))
+        releases += { wgpuRenderPipelineRelease(pipeline) }
+        NativePipeline(pipeline)
     }
 
     private fun MemScope.vertexBuffer(layout: VertexLayout): CPointer<WGPUVertexBufferLayout> {
@@ -316,10 +331,12 @@ internal class NativeGpu(
     override fun close() {
         threads.close()
         poll(wait = true)
+        releases.forEach { it() }
         wgpuQueueRelease(queue)
         wgpuDeviceRelease(device)
         wgpuAdapterRelease(adapter)
         wgpuInstanceRelease(instance)
+        onError.dispose()
     }
 }
 

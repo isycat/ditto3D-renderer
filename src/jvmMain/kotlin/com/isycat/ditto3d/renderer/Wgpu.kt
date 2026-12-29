@@ -33,6 +33,7 @@ internal object Wgpu {
     private val ADAPTER_INFO_FREE_MEMBERS = function("wgpuAdapterInfoFreeMembers", null, ADAPTER_INFO)
     private val ADAPTER_RELEASE = function("wgpuAdapterRelease", null, JAVA_LONG)
     private val ADAPTER_REQUEST_DEVICE = function("wgpuAdapterRequestDevice", JAVA_LONG, JAVA_LONG, ADDRESS, CALLBACK_INFO)
+    private val BIND_GROUP_LAYOUT_RELEASE = function("wgpuBindGroupLayoutRelease", null, JAVA_LONG)
     private val BIND_GROUP_RELEASE = function("wgpuBindGroupRelease", null, JAVA_LONG)
     private val BUFFER_DESTROY = function("wgpuBufferDestroy", null, JAVA_LONG)
     private val BUFFER_GET_CONST_MAPPED_RANGE = function("wgpuBufferGetConstMappedRange", JAVA_LONG, JAVA_LONG, JAVA_LONG, JAVA_LONG)
@@ -60,6 +61,7 @@ internal object Wgpu {
     private val DEVICE_RELEASE = function("wgpuDeviceRelease", null, JAVA_LONG)
     private val INSTANCE_RELEASE = function("wgpuInstanceRelease", null, JAVA_LONG)
     private val INSTANCE_REQUEST_ADAPTER = function("wgpuInstanceRequestAdapter", JAVA_LONG, JAVA_LONG, ADDRESS, CALLBACK_INFO)
+    private val PIPELINE_LAYOUT_RELEASE = function("wgpuPipelineLayoutRelease", null, JAVA_LONG)
     private val QUEUE_RELEASE = function("wgpuQueueRelease", null, JAVA_LONG)
     private val QUEUE_SUBMIT = function("wgpuQueueSubmit", null, JAVA_LONG, JAVA_LONG, ADDRESS)
     private val QUEUE_WRITE_BUFFER = function("wgpuQueueWriteBuffer", null, JAVA_LONG, JAVA_LONG, JAVA_LONG, ADDRESS, JAVA_LONG)
@@ -78,6 +80,9 @@ internal object Wgpu {
         function("wgpuRenderPassEncoderSetScissorRect", null, JAVA_LONG, JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT)
     private val RENDER_PASS_ENCODER_SET_VERTEX_BUFFER =
         function("wgpuRenderPassEncoderSetVertexBuffer", null, JAVA_LONG, JAVA_INT, JAVA_LONG, JAVA_LONG, JAVA_LONG)
+    private val RENDER_PIPELINE_RELEASE = function("wgpuRenderPipelineRelease", null, JAVA_LONG)
+    private val SAMPLER_RELEASE = function("wgpuSamplerRelease", null, JAVA_LONG)
+    private val SHADER_MODULE_RELEASE = function("wgpuShaderModuleRelease", null, JAVA_LONG)
     private val TEXTURE_CREATE_VIEW = function("wgpuTextureCreateView", JAVA_LONG, JAVA_LONG, ADDRESS)
     private val TEXTURE_DESTROY = function("wgpuTextureDestroy", null, JAVA_LONG)
     private val TEXTURE_RELEASE = function("wgpuTextureRelease", null, JAVA_LONG)
@@ -97,6 +102,10 @@ internal object Wgpu {
 
     fun adapterRequestDevice(adapter: Long, descriptor: MemorySegment, callbackInfo: MemorySegment): Long =
         ADAPTER_REQUEST_DEVICE.invokeExact(adapter, descriptor, callbackInfo) as Long
+
+    fun bindGroupLayoutRelease(bindGroupLayout: Long) {
+        BIND_GROUP_LAYOUT_RELEASE.invokeExact(bindGroupLayout)
+    }
 
     fun bindGroupRelease(bindGroup: Long) {
         BIND_GROUP_RELEASE.invokeExact(bindGroup)
@@ -185,6 +194,10 @@ internal object Wgpu {
     fun instanceRequestAdapter(instance: Long, options: MemorySegment, callbackInfo: MemorySegment): Long =
         INSTANCE_REQUEST_ADAPTER.invokeExact(instance, options, callbackInfo) as Long
 
+    fun pipelineLayoutRelease(pipelineLayout: Long) {
+        PIPELINE_LAYOUT_RELEASE.invokeExact(pipelineLayout)
+    }
+
     fun queueRelease(queue: Long) {
         QUEUE_RELEASE.invokeExact(queue)
     }
@@ -255,6 +268,18 @@ internal object Wgpu {
 
     fun renderPassEncoderSetVertexBuffer(renderPassEncoder: Long, slot: Int, buffer: Long, offset: Long, size: Long) {
         RENDER_PASS_ENCODER_SET_VERTEX_BUFFER.invokeExact(renderPassEncoder, slot, buffer, offset, size)
+    }
+
+    fun renderPipelineRelease(renderPipeline: Long) {
+        RENDER_PIPELINE_RELEASE.invokeExact(renderPipeline)
+    }
+
+    fun samplerRelease(sampler: Long) {
+        SAMPLER_RELEASE.invokeExact(sampler)
+    }
+
+    fun shaderModuleRelease(shaderModule: Long) {
+        SHADER_MODULE_RELEASE.invokeExact(shaderModule)
     }
 
     fun textureCreateView(texture: Long, descriptor: MemorySegment): Long = TEXTURE_CREATE_VIEW.invokeExact(texture, descriptor) as Long

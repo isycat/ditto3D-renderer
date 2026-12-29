@@ -35,7 +35,16 @@ internal fun nativeGpu(wanted: Int?, onError: (String) -> Unit): NativeGpu? = me
     val name = "$api (${info.device.text()})"
     val samples = wanted ?: if (info.adapterType == WGPUAdapterType_CPU) 1 else SAMPLES
     wgpuAdapterInfoFreeMembers(info.readValue())
-    NativeGpu(instance, adapter, device(adapter, onError), name, samples)
+    val told = StableRef.create(onError)
+    val answer = device(adapter, told)
+    val device = answer.value
+    if (device == null) {
+        wgpuAdapterRelease(adapter)
+        wgpuInstanceRelease(instance)
+        told.dispose()
+        error("The GPU cannot be used: ${answer.error}")
+    }
+    NativeGpu(instance, adapter, device, name, samples, told)
 }
 
 private fun adapter(instance: WGPUInstance, onProcessor: Boolean): WGPUAdapter? = memScoped {
@@ -56,12 +65,12 @@ private fun adapter(instance: WGPUInstance, onProcessor: Boolean): WGPUAdapter? 
     answer.value
 }
 
-private fun device(adapter: WGPUAdapter, onError: (String) -> Unit): WGPUDevice = memScoped {
+private fun device(adapter: WGPUAdapter, onError: StableRef<(String) -> Unit>): Answer<WGPUDevice> = memScoped {
     val limits = alloc<WGPULimits>()
     wgpuAdapterGetLimits(adapter, limits.ptr)
     val descriptor = alloc<WGPUDeviceDescriptor>()
     descriptor.requiredLimits = limits.ptr
-    val told = StableRef.create(onError).asCPointer()
+    val told = onError.asCPointer()
     descriptor.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous
     descriptor.deviceLostCallbackInfo.userdata1 = told
     descriptor.deviceLostCallbackInfo.callback = staticCFunction { _, _, message, userData, _ ->
@@ -82,7 +91,7 @@ private fun device(adapter: WGPUAdapter, onError: (String) -> Unit): WGPUDevice 
     }
     wgpuAdapterRequestDevice(adapter, descriptor.ptr, callback.readValue())
     reference.dispose()
-    checkNotNull(answer.value) { "The GPU cannot be used: ${answer.error}" }
+    answer
 }
 
 /** What a callback of wgpu gives back. wgpu calls it before the request returns. */

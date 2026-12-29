@@ -10,14 +10,17 @@ import java.lang.foreign.ValueLayout.JAVA_SHORT
 
 /** WebGPU through wgpu, on Vulkan or Metal. It closes [memory] last. */
 internal class JvmGpu(
-    private val instance: Long,
+    val instance: Long,
     private val adapter: Long,
-    private val device: Long,
+    val device: Long,
     override val name: String,
     override val samples: Int,
     private val memory: Arena,
 ) : DesktopGpu {
     private val queue = Wgpu.deviceGetQueue(device).orFail()
+
+    /** Releases what lasts until [close]. A single one of wgpu's objects that is left keeps the whole device in memory. */
+    private val releases = ArrayList<() -> Unit>()
     private val uniformsOffset = memory.allocate(JAVA_INT)
 
     /** Where arrays are copied to on their way to wgpu, which cannot read the Java heap. */
@@ -132,7 +135,9 @@ internal class JvmGpu(
         descriptor[WGPUSamplerDescriptor_mipmapFilter] = WGPUMipmapFilterMode_Linear
         descriptor[WGPUSamplerDescriptor_lodMaxClamp] = 32f
         descriptor.set(JAVA_SHORT, WGPUSamplerDescriptor_maxAnisotropy, anisotropy.toShort())
-        JvmSampler(Wgpu.deviceCreateSampler(device, descriptor).orFail())
+        val sampler = Wgpu.deviceCreateSampler(device, descriptor).orFail()
+        releases += { Wgpu.samplerRelease(sampler) }
+        JvmSampler(sampler)
     }
 
     override fun layout(label: String, vararg slots: GpuSlot, after: GpuLayout?): GpuLayout = scoped {
@@ -172,12 +177,15 @@ internal class JvmGpu(
         group[WGPUBindGroupLayoutDescriptor_entryCount] = slots.size.toLong()
         group[WGPUBindGroupLayoutDescriptor_entries] = entries
         val groupLayout = Wgpu.deviceCreateBindGroupLayout(device, group).orFail()
+        releases += { Wgpu.bindGroupLayoutRelease(groupLayout) }
         val descriptor = struct(WGPUPipelineLayoutDescriptor_SIZE)
         text(descriptor, WGPUPipelineLayoutDescriptor_label, label)
         val groups = listOfNotNull((after as JvmLayout?)?.group, groupLayout)
         descriptor[WGPUPipelineLayoutDescriptor_bindGroupLayoutCount] = groups.size.toLong()
         descriptor[WGPUPipelineLayoutDescriptor_bindGroupLayouts] = groupList(groups)
-        JvmLayout(groupLayout, Wgpu.deviceCreatePipelineLayout(device, descriptor).orFail())
+        val pipelineLayout = Wgpu.deviceCreatePipelineLayout(device, descriptor).orFail()
+        releases += { Wgpu.pipelineLayoutRelease(pipelineLayout) }
+        JvmLayout(groupLayout, pipelineLayout)
     }
 
     private fun Arena.groupList(groups: List<Long>): MemorySegment = struct(groups.size.toLong() * Long.SIZE_BYTES).also { list ->
@@ -216,7 +224,9 @@ internal class JvmGpu(
         val descriptor = struct(WGPUShaderModuleDescriptor_SIZE)
         text(descriptor, WGPUShaderModuleDescriptor_label, label)
         descriptor[WGPUShaderModuleDescriptor_nextInChain] = source
-        JvmShader(Wgpu.deviceCreateShaderModule(device, descriptor).orFail())
+        val shader = Wgpu.deviceCreateShaderModule(device, descriptor).orFail()
+        releases += { Wgpu.shaderModuleRelease(shader) }
+        JvmShader(shader)
     }
 
     override fun pipeline(spec: GpuPipelineSpec): GpuPipeline = scoped {
@@ -248,7 +258,9 @@ internal class JvmGpu(
         fragment[WGPUFragmentState_targetCount] = if (spec.colour == null) 0L else 1L
         fragment[WGPUFragmentState_targets] = target
         descriptor[WGPURenderPipelineDescriptor_fragment] = fragment
-        JvmPipeline(Wgpu.deviceCreateRenderPipeline(device, descriptor).orFail())
+        val pipeline = Wgpu.deviceCreateRenderPipeline(device, descriptor).orFail()
+        releases += { Wgpu.renderPipelineRelease(pipeline) }
+        JvmPipeline(pipeline)
     }
 
     private fun Arena.vertexBuffer(layout: VertexLayout): MemorySegment {
@@ -323,6 +335,7 @@ internal class JvmGpu(
 
     override fun close() {
         poll(wait = true)
+        releases.forEach { it() }
         Wgpu.queueRelease(queue)
         Wgpu.deviceRelease(device)
         Wgpu.adapterRelease(adapter)

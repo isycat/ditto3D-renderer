@@ -1,6 +1,10 @@
 package com.isycat.ditto3d.renderer
 
-/** What the renderer needs from a platform's WebGPU. */
+/**
+ * What the renderer needs from a platform's WebGPU.
+ *
+ * Samplers, layouts, shaders and pipelines last until it is closed. Everything else has to be closed before it.
+ */
 internal interface Gpu : AutoCloseable {
     /** The graphics API and the device, such as "Vulkan (GeForce RTX 4090)". */
     val name: String
