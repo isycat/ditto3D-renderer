@@ -1,0 +1,35 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index d2e3254..f674fcb 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -648,6 +648,7 @@ fn handle_error(
+ pub unsafe extern "C" fn wgpuCreateInstance(
+     descriptor: Option<&native::WGPUInstanceDescriptor>,
+ ) -> native::WGPUInstance {
++    logging::tell_panics();
+     let instance_desc = match descriptor {
+         Some(descriptor) => {
+             // Timed WaitAny is expressed ONLY via instance limits now
+diff --git a/src/logging.rs b/src/logging.rs
+index f396750..ab3d843 100644
+--- a/src/logging.rs
++++ b/src/logging.rs
+@@ -56,6 +56,18 @@ impl log::Log for Logger {
+     fn flush(&self) {}
+ }
+ 
++/// Has the log callback told of a panic, on the thread that panics, before the process ends.
++pub(crate) fn tell_panics() {
++    static ONCE: std::sync::Once = std::sync::Once::new();
++    ONCE.call_once(|| {
++        let before = std::panic::take_hook();
++        std::panic::set_hook(Box::new(move |info| {
++            before(info);
++            log::error!("{info}");
++        }));
++    });
++}
++
+ struct LoggerInfo {
+     initialized: bool,
+     callback: native::WGPULogCallback,

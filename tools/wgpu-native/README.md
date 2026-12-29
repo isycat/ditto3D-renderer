@@ -7,6 +7,7 @@
 - `bindings-made-ahead.patch`: makes the build script copy those bindings, and builds only the static library.
 - `errors-are-told.patch`: handing work to the GPU, waiting for it and reading a buffer tell the error callbacks what went
   wrong, a lost device included. wgpu-native ends the whole program there, and an app would lose unsaved work.
+- `panics-are-told.patch`: the log callback hears of every panic before the program ends, so that it can write a report.
 
 After changing the release, make the bindings again: in an unpatched checkout on Linux with libclang, run
 `cargo check --release --lib` and copy `target/release/build/wgpu-native-*/out/bindings.rs` here.

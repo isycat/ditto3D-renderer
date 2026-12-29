@@ -91,6 +91,6 @@ private class Answer<T : Any> {
     var error: String = ""
 }
 
-private fun WGPUStringView.text(): String = data?.readBytes(length.toInt())?.decodeToString().orEmpty()
+internal fun WGPUStringView.text(): String = data?.readBytes(length.toInt())?.decodeToString().orEmpty()
 
 private const val SAMPLES = 4
